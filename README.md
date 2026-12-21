@@ -19,7 +19,7 @@ Standalone Roblox Studio VFX prototypes: Azure Fault and Hollow Tide. These are 
 
 Audio cue IDs refer to Creator Store assets, not an unrestricted audio license. Check asset permissions and terms in the target experience.
 
-No repository-wide license has been selected yet. Verify rights and redistribution terms for all assets before publishing or distributing them.
+Original material owned by Sultan Nadeem is licensed under the MIT License. Third-party assets are not covered and remain subject to their own terms. Verify third-party rights and redistribution terms before publishing or distributing.
 
 ## Contributing
 
