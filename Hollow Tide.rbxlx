@@ -1,0 +1,2282 @@
+<roblox version="4">
+  <Item class="Lighting" referent="0">
+    <Properties>
+      <string name="Name">Lighting</string>
+      <float name="Brightness">2</float>
+      <float name="ClockTime">14</float>
+      <Color3 name="OutdoorAmbient">
+        <R>0.46</R>
+        <G>0.46</G>
+        <B>0.5</B>
+      </Color3>
+    </Properties>
+  </Item>
+  <Item class="StarterPlayer" referent="1">
+    <Properties>
+      <string name="Name">StarterPlayer</string>
+    </Properties>
+    <Item class="StarterPlayerScripts" referent="2">
+      <Properties>
+        <string name="Name">StarterPlayerScripts</string>
+      </Properties>
+      <Item class="LocalScript" referent="3">
+        <Properties>
+          <string name="Name">HollowTide</string>
+          <string name="Source"><![CDATA[--!nonstrict
+-- HOLLOW TIDE II  /  a standalone, client-only shrine study.
+-- Paste the WHOLE file into one LocalScript in StarterPlayer > StarterPlayerScripts.
+-- Play (F5). Stand on the baseplate, release movement keys, press G. X aborts.
+-- Audio R1 uses Roblox Creator Store effects with packaged Roblox fallbacks.
+
+local Players = game:GetService("Players")
+local Run = game:GetService("RunService")
+local Lighting = game:GetService("Lighting")
+local Storage = game:GetService("ReplicatedStorage")
+local Input = game:GetService("UserInputService")
+local Assets = game:GetService("AssetService")
+local player = Players.LocalPlayer
+local playerGui = player:WaitForChild("PlayerGui")
+local V, CF, rot, RGB = Vector3.new, CFrame.new, CFrame.Angles, Color3.fromRGB
+local tau = 2 * math.pi
+local neon = Enum.Material.Neon
+local smooth = Enum.Material.SmoothPlastic
+local ball = Enum.PartType.Ball
+local cyl = Enum.PartType.Cylinder
+local origin = V(0, 1200, 0)
+local function at(x, y, z)
+	return origin + V(x, y, z)
+end
+local function sat(x)
+	return math.clamp(x, 0, 1)
+end
+local function ease(a, b, t)
+	local u = sat((t - a) / (b - a))
+	return u * u * (3 - 2 * u)
+end
+
+-- Cue times are authored seconds, independent of the frame rate.
+local CUE = {
+	close = 2.03,
+	blackout = 2.39,
+	water = 2.57,
+	ring = 2.92,
+	eclipse = 5.17,
+	wide = 5.55,
+	reveal = 6.96,
+	fire = 7.73,
+	cut = 10.65,
+	exit = 13.10,
+	out = 13.50,
+	done = 13.93,
+}
+local SPEED = 1 -- try 0.5 for a slow rehearsal
+local KEY = Enum.KeyCode.G
+local CANCEL = Enum.KeyCode.X
+local PROCEDURAL_SKY = true -- false selects the UI-only sky
+local BLOOM = 0.21
+local STEP = "HollowTide_Director"
+local ink = RGB(3, 4, 10)
+local frost = RGB(103, 219, 255)
+local ember = RGB(255, 91, 32)
+
+-- BEGIN AUDIO R1. All times are relative to the existing shot clock.
+-- @ProSoundEffects | https://create.roblox.com/store/asset/<id>
+-- No recordings are embedded. Fallback URIs refer to Roblox's packaged sounds.
+local function makeMix(bus)
+	local rate = SPEED
+	local content = game:GetService("ContentProvider")
+	local cues, localBank, storeBank, warned = {}, {}, {}, {}
+	local closed = false
+	local function warnOnce(key, message)
+		if not closed and not warned[key] then
+			warned[key] = true
+			warn("[" .. bus.Name .. "] " .. message)
+		end
+	end
+	local function sample(name, uri, bank)
+		local s = Instance.new("Sound")
+		s.Name = name
+		s.Volume = 0
+		s.PlayOnRemove = false
+		s.Looped = false
+		s.SoundId = uri
+		s.Parent = bus
+		table.insert(bank, s)
+		return s
+	end
+	local wind = "rbxasset://sounds/action_falling.ogg"
+	local blast = "rbxasset://sounds/impact_explosion_03.mp3"
+	local tap = "rbxasset://sounds/action_jump_land.mp3"
+	local water = "rbxasset://sounds/impact_water.mp3"
+	local function source(uri, backup, speed, trim, seek)
+		return { uri = uri, backup = backup, speed = speed, trim = trim, seek = seek or 0 }
+	end
+	-- Each overlap gets its own pair. Only sustained sounds may crossfade.
+	local function cue(name, asset, first, last, gain, pitch, target, attack, release, seek)
+		local c = {
+			main = sample(name, asset.uri, storeBank),
+			spare = sample(name .. " - local", asset.backup, localBank),
+			asset = asset, first = first, last = last, gain = gain,
+			pitch = pitch, target = target, attack = attack, release = release,
+			seek = seek or 0, bed = seek ~= nil,
+		}
+		table.insert(cues, c)
+		return c
+	end
+	local function rise(t, a, b)
+		local x = math.clamp((t - a) / (b - a), 0, 1)
+		return x * x * (3 - 2 * x)
+	end
+
+	-- Asset, fallback, fallback speed multiplier, fallback trim, fallback seek (seconds).
+	local drone = source("rbxassetid://9112795583", wind, 0.68, 1.00, 1.18) -- Hollow Rumble 3
+	local drop = source("rbxassetid://9126179648", water, 1.83, 0.77) -- Single Splattering Drop 39
+	local ripple = source("rbxassetid://9119481278", water, 1.19, 0.70, 0.22) -- Small Wet Sloshes 11
+	local boom = source("rbxassetid://9125402735", blast, 0.80, 0.81) -- Boom Impact 1
+	local fire = source("rbxassetid://9117986652", wind, 1.26, 0.89, 3.65) -- Pyro Fire Ball Burst 7
+	local rush = source("rbxassetid://9126229490", wind, 1.22, 1.00, 2.13) -- Fast Airy Whoosh 1
+	local steel = source("rbxassetid://9113451518", wind, 1.77, 0.98, 1.70) -- Blade On Blade 10
+	local blade = source("rbxassetid://9119746751", tap, 1.03, 1.00) -- Sword Hit 4
+	local chips = source("rbxassetid://9125869141", tap, 0.78, 0.94) -- Rock Cracks 5
+
+	-- name, source, on, off, peak, start/end speed, attack, release, optional bed offset
+	-- The room drops away around the pearl, then swells under the gate.
+	cue("Undertow", drone, 0.08, CUE.cut, 0.33, 0.82, 0.98, 1.72, 0.53, 4.30).shape = function(t)
+		local hush = rise(t, CUE.close, CUE.water) * (1 - rise(t, CUE.ring + 0.62, CUE.eclipse))
+		local gate = rise(t, CUE.wide, CUE.reveal)
+		return (0.65 + 0.35 * gate) * (1 - 0.83 * hush)
+	end
+	cue("Pearl", drop, CUE.ring, CUE.ring + 0.82, 0.46, 0.81, 0.70, 0, 0.32)
+	cue("Capillary wave", ripple, CUE.ring + 0.05, CUE.ring + 1.68, 0.23, 0.73, 0.66, 0.083, 0.90)
+	for n = 1, 2 do
+		local at = CUE.ring + n * 0.239
+		cue("Ring " .. n, drop, at, at + 0.68, 0.16 / n, 0.76 - n * 0.085, 0.56, 0.008, 0.48)
+	end
+	cue("Eclipse", rush, CUE.eclipse - 0.30, CUE.wide + 0.14, 0.18, 0.73, 0.55, 0.18, 0.55)
+	cue("Gate pressure", boom, CUE.reveal, CUE.reveal + 2.74, 0.545, 0.74, 0.61, 0, 2.47)
+	cue("Mirror wake", ripple, CUE.reveal + 0.29, CUE.reveal + 2.20, 0.155, 0.60, 0.58, 0.11, 1.11)
+	cue("Ignition", fire, CUE.fire, CUE.fire + 1.53, 0.26, 0.92, 0.81, 0, 1.06)
+
+	-- buildTarget.hit runs from seam 7 down to 2. The chips trail each edge by 30 ms.
+	local pitches = { 1.19, 1.39, 1.10, 1.34, 1.21, 0.90 }
+	cue("Intake", rush, CUE.cut + 0.32, CUE.cut + 0.71, 0.216, 1.27, 1.68, 0.077, 0.25)
+	for i = 7, 2, -1 do
+		local at = CUE.cut + 0.48 + (7 - i) * 0.12
+		local k = pitches[8 - i]
+		local final = i == 2
+		cue("Edge " .. i, steel, at, at + (final and 0.31 or 0.16),
+			final and 0.45 or 0.32, k, k * 0.93, 0, final and 0.19 or 0.081)
+		cue("Contact " .. i, blade, at + 0.03, at + (final and 0.91 or 0.247),
+			final and 0.44 or 0.315, k * 0.97, k * 0.88, 0, final and 0.78 or 0.17)
+	end
+	cue("Lower fragments", chips, CUE.cut + 1.70, CUE.exit + 0.22, 0.27, 1.33, 1.10, 0, 0.66)
+	cue("Heavy fragments", chips, CUE.cut + 2.035, CUE.out - 0.11, 0.22, 0.89, 0.78, 0, 0.62)
+
+	-- Loading never owns a playback callback, so an old cast cannot resume after X.
+	local function warm(bank)
+		if closed then
+			return
+		end
+		local ok, reason = pcall(function()
+			content:PreloadAsync(bank)
+		end)
+		if not ok then
+			warnOnce("preload", "Preload failed, checking each cue at playback: " .. tostring(reason))
+		end
+	end
+	task.defer(warm, localBank)
+	task.defer(warm, storeBank)
+
+	local function releaseVoice(c)
+		if c.voice then
+			c.main.Volume, c.spare.Volume = 0, 0
+			c.main:Stop()
+			c.spare:Stop()
+			c.voice, c.cross, c.extra = nil, nil, 0
+		end
+	end
+	local function tryStart(c, s, localAsset, age, speed, elapsed)
+		if not s.IsLoaded or s.TimeLength <= 0 then
+			return false
+		end
+		local mult = localAsset and c.asset.speed or 1
+		local offset = localAsset and c.asset.seek or c.seek
+		-- Catch up long textures on a dropped frame. Keep the attack of a short hit.
+		local position = offset + (c.bed and elapsed * mult or 0)
+		if position >= s.TimeLength then
+			position = 0
+		end
+		s.Volume = 0
+		s.PlaybackSpeed = speed * mult * rate
+		s.TimePosition = position
+		local switching = c.voice == c.spare and not localAsset
+		c.voice, c.mult, c.trim = s, mult, localAsset and c.asset.trim or 1
+		s:Play()
+		if switching then
+			c.cross = age
+		else
+			c.started = age
+		end
+		return true
+	end
+	local function update(c, t)
+		if t < c.first or t >= c.last then
+			releaseVoice(c)
+			return
+		end
+		local age = t - c.first
+		local fraction = age / (c.last - c.first)
+		local speed = c.pitch + (c.target - c.pitch) * fraction
+		if not c.voice then
+			if not c.bed and age > 0.095 then
+				return
+			end
+			local elapsed = age * (c.pitch + speed) * 0.5
+			if not tryStart(c, c.main, false, age, speed, elapsed) then
+				if not tryStart(c, c.spare, true, age, speed, elapsed) then
+					warnOnce("both " .. c.asset.uri, c.asset.uri .. " and " .. c.asset.backup .. " not ready. Skipping unavailable audio.")
+					return
+				end
+				warnOnce(c.asset.uri, c.asset.uri .. " not ready. Using " .. c.asset.backup .. " for this cue.")
+			end
+		elseif c.bed and c.voice == c.spare and t < c.last - 0.36 and c.main.IsLoaded then
+			-- Come in at the integrated pitch-ramp position, never from the beginning.
+			tryStart(c, c.main, false, age, speed, age * (c.pitch + speed) * 0.5)
+		end
+		local fadeIn = c.attack > 0 and rise(age, 0, c.attack) or 1
+		if c.bed and c.started > 0.08 then
+			fadeIn = fadeIn * rise(age - c.started, 0, 0.07)
+		end
+		local fadeOut = 1 - rise(t, c.last - c.release, c.last)
+		local level = c.gain * fadeIn * fadeOut * (c.shape and c.shape(t) or 1)
+		c.level, c.extra = level * c.trim, 0
+		if c.cross then
+			local blend = rise(age - c.cross, 0, 0.18)
+			c.level = level * blend
+			c.extra = level * (1 - blend) * c.asset.trim
+			c.spare.PlaybackSpeed = speed * c.asset.speed * rate
+			if blend >= 1 then
+				c.spare.Volume = 0
+				c.spare:Stop()
+				c.cross = nil
+			end
+		end
+		c.voice.PlaybackSpeed = speed * c.mult * rate
+	end
+	local mix = {}
+	function mix:stop()
+		for _, c in ipairs(cues) do
+			releaseVoice(c)
+			c.failed = false
+		end
+	end
+	function mix:step(t)
+		if closed then
+			return
+		end
+		local sum = 0
+		for _, c in ipairs(cues) do
+			if not c.failed then
+				local ok, reason = pcall(update, c, t)
+				if not ok then
+					c.failed = true
+					releaseVoice(c)
+					warnOnce("error " .. c.asset.uri, c.asset.uri .. " skipped: " .. tostring(reason))
+				elseif c.voice then
+					-- Account for newly started voices before the mixer reports IsPlaying.
+					sum = sum + c.extra + c.level
+				end
+			end
+		end
+		-- Preserve relative levels while leaving headroom on stacked impacts.
+		local trim = 0.96 / math.max(0.96, sum)
+		for _, c in ipairs(cues) do
+			if c.voice then
+				c.voice.Volume = c.level * trim
+				if c.cross then
+					c.spare.Volume = c.extra * trim
+				end
+			end
+		end
+	end
+	function mix:destroy()
+		if not closed then
+			closed = true
+			self:stop()
+			bus:Destroy()
+		end
+	end
+	return mix
+end
+
+-- Keep audio errors isolated from stage construction, camera cuts and reset.
+local audioMix
+do
+	local bus = Instance.new("Folder")
+	bus.Name = "Hollow Tide II SFX"
+	bus.Parent = game:GetService("SoundService")
+	local ok, result = pcall(makeMix, bus)
+	if ok then
+		audioMix = result
+	else
+		bus:Destroy()
+		warn("[Hollow Tide II SFX] Setup failed", result)
+	end
+end
+local function audioCommand(action, t)
+	if audioMix then
+		local ok, reason = pcall(audioMix[action], audioMix, t)
+		if not ok then
+			warn("[Hollow Tide II SFX] Audio stopped", reason)
+			pcall(audioMix.destroy, audioMix)
+			audioMix = nil
+		end
+	end
+end
+-- END AUDIO R1
+
+local function make(class, name, parent, properties)
+	local obj = Instance.new(class)
+	obj.Name = name
+	if properties then
+		for key, value in pairs(properties) do
+			obj[key] = value
+		end
+	end
+	obj.Parent = parent
+	return obj
+end
+
+local function fix(p)
+	p.Anchored = true
+	p.CanCollide = false
+	p.CanTouch = false
+	p.CanQuery = false
+	p.CastShadow = false
+end
+
+local function block(group, name, size, frame, color, material, shape, alpha)
+	local p = Instance.new(if shape == "Wedge" then "WedgePart" else "Part")
+	p.Name = name
+	fix(p)
+	if shape and shape ~= "Wedge" then
+		p.Shape = shape
+	end
+	p.Size = size
+	p.CFrame = frame
+	p.Material = material or smooth
+	p.Transparency = alpha or 0
+	p.Color = color
+	p.Parent = group
+	return p
+end
+
+local function lamp(group, position, color, brightness, range)
+	local anchor = block(group, "Light source", V(0.1, 0.1, 0.1), CF(position), color, smooth, nil, 1)
+	return make(
+		"PointLight",
+		"Glow",
+		anchor,
+		{ Color = color, Brightness = brightness, Range = range, Shadows = false }
+	)
+end
+
+-- Keep every temporary object and undo action on one stack, including detached sets.
+local function own(run, obj)
+	table.insert(run.undo, function()
+		obj:Destroy()
+	end)
+	return obj
+end
+local function save(run, obj, keys)
+	for _, key in ipairs(keys) do
+		local old = obj[key]
+		table.insert(run.undo, function()
+			obj[key] = old
+		end)
+	end
+end
+local function watch(run, signal, fn)
+	local conn = signal:Connect(fn)
+	table.insert(run.undo, function()
+		conn:Disconnect()
+	end)
+end
+
+-- Draw a single storm plate in memory. Ridges in warped noise give the clouds
+-- fine wind-torn, bright edges. No URI, file, permission prompt or upload.
+local function paintStorm(run)
+	local w, h = 768, 224
+	local img = Assets:CreateEditableImage({ Size = Vector2.new(w, h) })
+	if not img then
+		return nil
+	end
+	own(run, img)
+	local pixels = buffer.create(w * h * 4)
+	local n = math.noise
+	for j = 0, h - 1 do
+		local v = 1 - j / (h - 1)
+		for i = 0, w - 1 do
+			local x = (i / w - 0.5) * 19
+			local y = v * 12
+			local dx = n(x * 0.75, y * 0.6, 9.4)
+			local dy = n(x * 0.94 + dx * 0.8, y * 0.61, 7.3)
+			x += 0.94 * dx
+			y += 1.56 * dy + 0.55 * n(x * 2, y * 1.6, 2.1)
+			local f = n(x, y, 1.33)
+				+ 0.46 * n(2 * x, 2 * y, 6.8)
+				+ 0.21 * n(4 * x, 4 * y, 2.7)
+				+ 0.09 * n(9 * x, 9 * y, 7.36)
+			local ridge = math.exp(-math.abs(f + 0.16) * 13)
+			local column = 1 - 0.78 * ease(0.25, 0.90, v)
+			local aureole = math.exp(-0.092 * x * x - 10 * (v - 0.18) ^ 2)
+			local c = (0.064 + 0.45 * ease(-0.15, 0.46, -f) + 0.31 * ridge + 0.21 * aureole) * column
+			local haze = math.exp(-v * 22)
+			local k = (j * w + i) * 4
+			buffer.writeu8(pixels, k, math.min(255, 9 + 196 * c + 12 * haze))
+			buffer.writeu8(pixels, k + 1, 3 + 10 * c + 10 * ridge + 24 * haze)
+			buffer.writeu8(pixels, k + 2, 12 + 24 * c + 38 * haze)
+			buffer.writeu8(pixels, k + 3, 255)
+		end
+	end
+	img:WritePixelsBuffer(Vector2.zero, img.Size, pixels)
+	return Content.fromObject(img)
+end
+
+local function buildSky(run, stage)
+	local wall = block(stage, "Horizon", V(920, 245, 0.5), CF(at(0, 122.5, -98)), RGB(4, 8, 19), neon)
+	local face = make("SurfaceGui", "Storm", wall, {
+		Face = Enum.NormalId.Back,
+		AlwaysOnTop = false,
+		LightInfluence = 0,
+		SizingMode = Enum.SurfaceGuiSizingMode.FixedSize,
+		CanvasSize = Vector2.new(1536, 420),
+	})
+	local void = make("Frame", "Blue hour", face, {
+		BorderSizePixel = 0,
+		Size = UDim2.fromScale(1, 1),
+		BackgroundColor3 = Color3.new(1, 1, 1),
+		ClipsDescendants = true,
+	})
+	make("UIGradient", "Dusk", void, {
+		Rotation = 90,
+		Color = ColorSequence.new({
+			ColorSequenceKeypoint.new(0, RGB(1, 1, 7)),
+			ColorSequenceKeypoint.new(0.73, RGB(4, 8, 19)),
+			ColorSequenceKeypoint.new(0.97, RGB(8, 20, 35)),
+			ColorSequenceKeypoint.new(1, RGB(11, 29, 43)),
+		}),
+	})
+	local ok, content = false, nil
+	if PROCEDURAL_SKY then
+		ok, content = pcall(paintStorm, run)
+	end
+	local clouds
+	if ok and content then
+		clouds = make("ImageLabel", "Ember clouds", void, {
+			ImageContent = content,
+			Size = UDim2.fromScale(1.12, 1.03),
+			BackgroundTransparency = 1,
+			ImageTransparency = 1,
+		})
+	else
+		-- All-GUI fallback for devices without an editable image allocation.
+		clouds = make("Frame", "Cloud layers", void, {
+			BorderSizePixel = 0,
+			Size = UDim2.fromScale(1.12, 1.03),
+			BackgroundColor3 = RGB(230, 192, 200),
+		})
+		make("UIGradient", "Afterglow", clouds, {
+			Rotation = 90,
+			Color = ColorSequence.new({
+				ColorSequenceKeypoint.new(0, RGB(9, 3, 13)),
+				ColorSequenceKeypoint.new(0.61, RGB(61, 5, 24)),
+				ColorSequenceKeypoint.new(0.89, RGB(190, 19, 33)),
+				ColorSequenceKeypoint.new(1, RGB(46, 31, 52)),
+			}),
+		})
+		local rng = Random.new(117)
+		for i = 1, 115 do
+			local cloud = make("Frame", "Cloud", clouds, {
+				BorderSizePixel = 0,
+				AnchorPoint = Vector2.new(0.5, 0.5),
+				Position = UDim2.fromScale(rng:NextNumber(0.09, 0.91), rng:NextNumber(0.5, 0.99)),
+				Size = UDim2.fromScale(rng:NextNumber(0.025, 0.21), rng:NextNumber(0.019, 0.093)),
+				BackgroundColor3 = RGB(19, 4, 17),
+				BackgroundTransparency = rng:NextNumber(0.14, 0.63),
+				Rotation = rng:NextNumber(-10, 10),
+			})
+			make("UICorner", "Curve", cloud, { CornerRadius = UDim.new(0.5, 0) })
+		end
+	end
+	-- A separate foreground veil lets both sky variants fade without an API dependency.
+	local veil = make(
+		"Frame",
+		"Night",
+		void,
+		{ Size = UDim2.fromScale(1, 1), BorderSizePixel = 0, BackgroundColor3 = RGB(3, 8, 18), ZIndex = 3 }
+	)
+	local lastFrame = -1
+	return function(t)
+		local k = math.floor(t * 24)
+		if k == lastFrame then
+			return
+		end
+		lastFrame = k
+		local glow = 0.21 * ease(CUE.wide, CUE.reveal - 0.03, t)
+			+ 0.45 * ease(CUE.reveal - 0.02, CUE.reveal + 0.09, t)
+			+ 0.34 * ease(CUE.fire, CUE.fire + 0.46, t)
+		clouds.Position = UDim2.fromScale(-0.08 + 0.0024 * t, -0.024 + 0.005 * math.sin(t * 0.77))
+		if clouds:IsA("ImageLabel") then
+			clouds.ImageTransparency = 0
+		end
+		veil.BackgroundTransparency = glow
+	end
+end
+
+-- A droplet excites several wave fronts. The dark back slope of a wave
+-- carries as much of its shape as the thin, intermittently lit leading lip.
+local function buildPool(stage, run)
+	block(stage, "Water", V(940, 0.08, 620), CF(at(0, -0.04, 120)), RGB(6, 29, 54), neon, nil, 0.7)
+	block(stage, "Depth", V(940, 1, 620), CF(at(0, -83, 120)), RGB(3, 8, 21), neon)
+	block(stage, "Below horizon", V(920, 86, 1), CF(at(0, -43, -98)), RGB(5, 14, 27), neon)
+	local rng = Random.new(411)
+	local function ranged(a, b)
+		return rng:NextNumber(a, b)
+	end
+	local function fleck(label, color)
+		return block(stage, label, V(0.1, 0.04, 0.1), CF(origin), color, neon, nil, 1)
+	end
+	-- Paint once on a transparent sheet. Reuse the same pixels across both
+	-- trains of capillary waves. The camera supplies the foreshortening.
+	local function relief()
+		local res = 384
+		local img = Assets:CreateEditableImage({ Size = Vector2.new(res, res) })
+		if not img then
+			return nil
+		end
+		own(run, img)
+		local pixels = buffer.create(res * res * 4)
+		local function falloff(a)
+			local q = math.max(0, 1 - a * a)
+			return q * q
+		end
+		for j = 0, res - 1 do
+			local y = (2 * j + 1) / res - 1
+			for i = 0, res - 1 do
+				local x = (2 * i + 1) / res - 1
+				local d = math.sqrt(x * x + y * y)
+				if d > 0.97 then
+					continue
+				end
+				local swell = math.noise(x * 3, y * 4, 0.75)
+				local eddy = math.noise(x * 10 + swell, y * 14, 5.21)
+				local grain = math.noise(x * 22, y * 61, 6.4)
+				local radial = d + 0.053 * swell + 0.017 * eddy + 0.005 * grain
+				local skew = x * y / (0.01 + d * d)
+				local sheen = sat(0.52 + 0.42 * skew + 0.59 * swell + 0.74 * eddy + 0.58 * grain)
+				local width = 1 + 0.5 * swell + 0.34 * eddy
+				local u = (radial - 0.76) / width
+				local v = (radial - 0.613 + 0.035 * eddy) / width
+				local w = (radial - 0.446 + 0.06 * swell) / width
+				local lip = falloff(u / 0.019) + 0.64 * falloff(v / 0.021) + 0.31 * falloff(w / 0.028)
+				local trough = falloff((u + 0.033) / 0.04) + 0.77 * falloff((v + 0.04) / 0.064)
+				local halo = 0.56 * falloff((u - 0.01) / 0.115) + 0.38 * falloff(v / 0.137) + 0.24 * falloff(w / 0.22)
+				local mist = 0.28 * falloff(d / 0.71) * sat(0.58 + eddy + grain)
+				local sparkle = lip * (0.12 + 0.88 * sheen * sheen)
+				local k = (j * res + i) * 4
+				local luminance = (halo * sheen + mist) * (1 - 0.92 * trough)
+				buffer.writeu8(pixels, k, math.min(255, 2 + 25 * luminance + 143 * sparkle))
+				buffer.writeu8(pixels, k + 1, math.min(255, 7 + 99 * luminance + 185 * sparkle))
+				buffer.writeu8(pixels, k + 2, math.min(255, 16 + 142 * luminance + 203 * sparkle))
+				buffer.writeu8(pixels, k + 3, 255 * sat(0.64 * trough + halo * 0.77 + sparkle + mist))
+			end
+		end
+		img:WritePixelsBuffer(Vector2.zero, img.Size, pixels)
+		return Content.fromObject(img)
+	end
+	local sheets = {}
+	if PROCEDURAL_SKY ~= false then
+		local ok, content = pcall(relief)
+		if ok and content then
+			for i = 1, 2 do
+				local p = fleck("Wave surface", ink)
+				local surface = make("SurfaceGui", "Liquid", p, {
+					Face = Enum.NormalId.Top,
+					AlwaysOnTop = false,
+					LightInfluence = 0,
+					SizingMode = Enum.SurfaceGuiSizingMode.FixedSize,
+					CanvasSize = Vector2.new(384, 384),
+				})
+				local image = make("ImageLabel", "Crest", surface, {
+					BackgroundTransparency = 1,
+					Size = UDim2.fromScale(1, 1),
+					ImageContent = content,
+					ImageTransparency = 1,
+				})
+				sheets[i] = { p, image }
+			end
+		end
+	end
+	-- Independent short arcs catch the light even without editable images.
+	-- Each follows a different current, rather than drawing a closed outline.
+	local arcs = {}
+	for i = 1, 3 do
+		local list = {}
+		for j = 1, 11 do
+			local a = tau * (j + ranged(-0.13, 0.13)) / 11 + i * 1.17
+			local span = ranged(0.13, 0.5)
+			local intensity = ranged(0.26, 1)
+			local r = ranged(0.94, 1.05)
+			for k = -2, 2 do
+				local angle = a + span * k / 5
+				local taper = 1 - 0.154 * k * k
+				local p = fleck("Rip fold", if j % 3 == 1 then RGB(112, 206, 245) else RGB(51, 138, 198))
+				local shadow = if #sheets == 0 then fleck("Back slope", RGB(1, 5, 13)) else nil
+				table.insert(
+					list,
+					{ p, shadow, angle, r + 0.015 * math.sin(angle * 7), span * 0.212, taper, intensity, a }
+				)
+			end
+		end
+		arcs[i] = list
+	end
+	local drop = block(stage, "Falling pearl", V(0.175, 0.175, 0.175), CF(origin), RGB(184, 235, 251), neon, ball, 1)
+	local splash = {}
+	for i = 1, 18 do
+		local a = tau * (i + ranged(-0.3, 0.3)) / 18
+		local diameter = ranged(0.036, 0.111)
+		local p = block(stage, "Spray", V(diameter, diameter, diameter), CF(origin), frost, neon, ball, 1)
+		table.insert(
+			splash,
+			{ p, V(math.sin(a), 0, math.cos(a)) * ranged(1.7, 5.2), ranged(2.3, 6.6), ranged(0, 0.09) }
+		)
+	end
+	-- The reflected columns converge toward the camera. Slash across the
+	-- virtual geometry with dark troughs between the small patches of light.
+	local reflections = {}
+	for _, side in ipairs({ -1, 1 }) do
+		for j = 1, 4 do
+			local x0 = ({ 12.35, 41, 59, 77 })[j]
+			local z0 = if j == 1 then 5 elseif j == 4 then 0 else -7
+			local light = if j == 1 then RGB(243, 92, 36) else RGB(61, 178, 234)
+			for k = 1, 16 do
+				local f = (k + ranged(-0.42, 0.42)) * 0.044
+				local z = z0 + (126 - z0) * f
+				local x = side * x0 * (1 - f) + ranged(-2, 2) * (1 - f)
+				local p = fleck("Scattered light", light)
+				local shade = fleck("Current", RGB(2, 11, 25))
+				table.insert(
+					reflections,
+					{ p, shade, x, z, ranged(0.72, 5.1) * (1 - f), ranged(0.08, 0.93), ranged(0, tau), 1 - f }
+				)
+			end
+		end
+	end
+	local quiet = {}
+	for i = 1, 79 do
+		local p = fleck("Glassy current", if i % 3 == 1 then RGB(19, 84, 133) else RGB(1, 5, 16))
+		local x = ranged(-1, 1)
+		local z = ranged(7, 108)
+		p.Size = V(ranged(0.39, 4.8), 0.035, ranged(0.06, 0.49))
+		table.insert(quiet, { p, x * (126 - z) * 0.58, z, ranged(0.45, 1.48) })
+	end
+	local last = -1
+	local wavesDone = false
+	return function(t)
+		if t < CUE.water then
+			return
+		end
+		local age = t - CUE.ring
+		if not wavesDone then
+			drop.Transparency = 1 - 0.9 * ease(-0.26, -0.08, age) * (1 - ease(0, 0.09, age))
+			drop.CFrame = CF(at(0, 0.071 + 1.82 * (1 - sat(1 + age / 0.32) ^ 2), 24))
+			for _, rain in ipairs(splash) do
+				local p, v, vy, start = table.unpack(rain)
+				local dt = age - start
+				local h = dt * (vy - 13 * dt)
+				p.Transparency = if h <= 0 then 1 else 0.22 + 0.78 * ease(0.11, 0.49, dt)
+				if h > 0 then
+					p.CFrame = CF(at(0, 0.04 + h, 24) + v * dt)
+				end
+			end
+			local wide = t >= CUE.reveal
+			for i, arc in ipairs(arcs) do
+				local u = if not wide then (age - (i - 1) * 0.239) / 2.45 else (t - CUE.reveal - (i - 1) * 0.29) / 2.96
+				local sheet = sheets[i]
+				local progress = sat(u)
+				local radius = 0.13 + (if wide then 42 else 20) * (1 - (1 - progress) ^ 1.42)
+				local power = ease(0, 0.052, u) * (1 - ease(0.30, 1, u)) / i ^ 0.64
+				if sheet then
+					sheet[2].ImageTransparency = 1 - power * (if wide then 0.49 else 0.93)
+					if power > 0 then
+						local extent = radius * 2 / 0.76
+						sheet[1].Size = V(extent, 0.025, extent * (1 + 0.031 * math.sin(t * 2 + i)))
+						sheet[1].CFrame = CF(at(0, 0.019 + i * 0.014, 24)) * rot(0, (i - 1) * 1.81 + u * 0.147, 0)
+					end
+				end
+				if power > 0 then
+					for _, data in ipairs(arc) do
+						local p, shadow, a, r, span, taper, strength, phase = table.unpack(data, 1, 8)
+						local angle = a + 0.024 * math.sin(phase + 5 * u)
+						local d = radius * (r + 0.022 * math.sin(phase * 3 + 7 * u))
+						local width = (0.057 + 0.016 * radius) * taper * (1 + 0.27 * math.cos(phase * 2 + 7 * u))
+						local frame = CF(at(d * math.sin(angle), 0.067, 24 + d * math.cos(angle))) * rot(0, angle, 0)
+						local brightness = power * taper * strength * (0.62 + 0.38 * math.sin(phase + 7 * u))
+						p.Transparency = 1 - brightness * (if shadow then 0.83 elseif wide then 0.62 else 0.48)
+						p.Size = V(math.max(0.008, d * span), 0.041, width)
+						p.CFrame = frame
+						if shadow then
+							shadow.Transparency = 1 - 0.81 * power * taper
+							shadow.Size = V(p.Size.X, 0.04, width * 2.57)
+							shadow.CFrame = frame * CF(0, -0.026, -width * 1.52)
+						end
+					end
+				elseif arc[1][1].Transparency < 1 then
+					for _, data in ipairs(arc) do
+						data[1].Transparency = 1
+						if data[2] then
+							data[2].Transparency = 1
+						end
+					end
+				end
+			end
+			wavesDone = t > CUE.reveal + 3.61
+		end
+		local frame = math.floor(t * 24)
+		if frame == last then
+			return
+		end
+		last = frame
+		local lit = ease(CUE.fire + 0.17, CUE.fire + 0.7, t)
+		if lit > 0 then
+			for _, spec in ipairs(reflections) do
+				local p, shade, x, z, len, depth, phase, weight = table.unpack(spec)
+				local ripple = math.sin(phase + 3.35 * t + 0.31 * z)
+				local width = len * (1 + 0.45 * ripple)
+				local f = CF(at(x + 0.68 * ripple, 0.031, z + 0.49 * math.cos(2.51 * t + phase)))
+					* rot(0, ripple * 0.10, 0)
+				p.CFrame = f
+				p.Size = V(width, 0.044, depth * 0.54)
+				p.Transparency = 1 - lit * weight * (0.39 + 0.31 * math.cos(4 * t + phase))
+				shade.CFrame = f * CF(0.17, -0.013, depth * 0.87)
+				shade.Size = V(width * 1.62, 0.038, depth * 1.17)
+				shade.Transparency = 1 - lit * (0.54 + 0.19 * ripple)
+			end
+		end
+		for i, strip in ipairs(quiet) do
+			local p, x, z, rate = table.unpack(strip)
+			p.CFrame = CF(at(x + 0.86 * math.sin(t * rate + i), 0.024, z)) * rot(0, 0.08 * math.sin(i + t), 0)
+			p.Transparency = 1 - (0.14 + 0.34 * lit) * (0.51 + 0.48 * math.sin(i + t * rate * 2.61)) ^ 2
+		end
+	end
+end
+
+-- XY elevation faces +Z. Mirror positions and local axes at construction.
+-- Opaque, palette-lit parts keep the silhouette and the reflection legible
+-- even when a device culls small point lights or disables bloom.
+local function buildGate(set)
+	local palette, coals = {}, {}
+	local rng = Random.new(9247)
+	local function rand(a, b)
+		return rng:NextNumber(a, b)
+	end
+	local function pair(name, where, size, color, delay, angle, form, alpha, axes, material)
+		for _, sign in ipairs({ 1, -1 }) do
+			local pos = at(where.X, where.Y * sign, where.Z)
+			local frame = CF(pos) * rot(0, 0, (angle or 0) * sign)
+			if axes then
+				local up = V(axes[1].X, axes[1].Y * sign, 0)
+				local back = V(axes[2].X, axes[2].Y * sign, 0)
+				frame = CFrame.fromMatrix(pos, up:Cross(back), up, back)
+			end
+			local target = color
+			if sign < 0 then
+				target = Color3.new(0.42 * color.R, 0.51 * color.G, 0.64 * color.B):Lerp(RGB(3, 19, 32), 0.17)
+			end
+			local p = block(set, if sign == 1 then name else "Echo", size, frame, ink, material or neon, form, alpha)
+			local optical = if alpha and alpha > 0 then alpha else nil
+			if optical then
+				p.Transparency = 1
+			end
+			local track = { p, target, delay or 0, optical }
+			table.insert(palette, track)
+			if name == "Coal" or name == "Lid" or name == "Seam" then
+				track[5] = where.X * 0.25 + where.Y * 0.32
+				table.insert(coals, track)
+			end
+		end
+	end
+	local function line(name, a, b, width, depth, color, delay, shape)
+		local d = b - a
+		pair(name, (a + b) * 0.5, V(d.Magnitude + 0.04, width, depth), color, delay, math.atan2(d.Y, d.X), shape)
+	end
+	-- A chisel cut has two unequal faces with a darker lee edge.
+	local function thorn(name, a, b, width, depth, color, delay)
+		local up = (b - a).Unit
+		local tangent = V(up.Y, -up.X, 0)
+		local split = rand(0.35, 0.62)
+		for _, side in ipairs({ -1, 1 }) do
+			local half = width * (if side == 1 then split else 1 - split)
+			local col = if side == 1 then color else color:Lerp(RGB(24, 12, 28), 0.36)
+			pair(
+				name,
+				(a + b) * 0.5 + tangent * (side * half * 0.5),
+				V(depth, (b - a).Magnitude, half),
+				col,
+				delay,
+				0,
+				"Wedge",
+				0,
+				{ up, tangent * -side }
+			)
+		end
+	end
+	-- Knots in a tapered strand overlap slightly. Its free end curls back
+	-- through the silhouette. Each path sits at a different depth.
+	local function strand(name, knots, radius, tip, dark, light, delay)
+		local n = #knots - 1
+		for k = 1, n do
+			local u = (k - 1) / n
+			local a, b = knots[k], knots[k + 1]
+			local w = tip + (radius - tip) * (1 - u) ^ 0.84
+			local col = dark:Lerp(light, u)
+			line(name, a, b, w, w, col, delay + 0.09 * u, cyl)
+			if k > 1 then
+				pair(name, a, V(w, w, w) * 1.13, col, delay + 0.09 * u, 0, ball)
+			end
+		end
+	end
+	local cinnabar = RGB(157, 35, 15)
+	local gold = RGB(225, 125, 56)
+	local bone = RGB(166, 161, 147)
+	local slate = RGB(14, 19, 28)
+	local wine = RGB(57, 12, 17)
+	local umber = RGB(61, 26, 26)
+	local sides = { -1, 1 }
+	-- A crumbling plinth, with outcrops that break the outline at the shore.
+	pair("Basalt", V(0, 1.18, 1), V(45, 2.36, 16.4), slate, 0.25)
+	for j = -11, 11 do
+		local x = j * 2.22
+		local h = rand(1.1, 2.85) + math.abs(j) * 0.085
+		local z = rand(9.1, 11.6)
+		local angle = rand(-0.64, 0.64)
+		local pos = V(x, 0.40 * h, z)
+		pair(
+			"Clinker",
+			pos,
+			V(rand(2.4, 5.1), h, rand(1.6, 3.3)),
+			RGB(60, 69, 78),
+			0.24,
+			angle,
+			nil,
+			nil,
+			nil,
+			Enum.Material.Slate
+		)
+		local edge = pos + V(-0.31 * h * math.sin(angle), 0.31 * h * math.cos(angle), 1.78)
+		pair("Wet stone", edge, V(rand(0.53, 1.84), 0.12, 0.15), RGB(28, 58, 73), 0.31, angle)
+	end
+	pair("Inner wall", V(0, 10.8, -2.1), V(35, 15.4, 3.6), RGB(28, 8, 16), 0.18)
+	pair("Throat", V(0, 10.8, 0.4), V(23.3, 16.5, 1.55), RGB(3, 1, 9), 0.09)
+	pair("Transom", V(0, 19, 1.9), V(42, 2.8, 9.5), RGB(110, 16, 12), 0.07)
+	for _, s in ipairs(sides) do
+		local function q(x, y, z)
+			return V(s * x, y, z)
+		end
+		-- Ribs carved into the recesses, with a narrow line of lacquer.
+		for j = 0, 4 do
+			local x = 14 + j * 1.04
+			local a = q(x - 1, 16.9, 1.3)
+			local b = q(x + 0.7, 12 - j * 0.33, 1.3)
+			local c = q(x - 0.25, 6.4 - j * 0.39, 1.3)
+			line("Rib", a, b, 0.54, 0.95, RGB(84, 23, 21), 0.2, cyl)
+			line("Rib", b, c, 0.42, 0.7, RGB(52, 17, 22), 0.23, cyl)
+			line("Seam", a + V(0, 0, 0.5), b + V(0, 0, 0.5), 0.10, 0.14, RGB(156, 48, 22), 0.27)
+		end
+		for j = 0, 1 do
+			local x = s * (12.35 + j * 7.7)
+			local z = if j == 0 then 5 else 0.9
+			local w = if j == 0 then 2.22 else 1.45
+			local c = if j == 0 then cinnabar else RGB(102, 24, 21)
+			pair("Lacquer", V(x, 10.65, z), V(16.4, w, w), c, 0.13 + j * 0.1, math.pi / 2, cyl)
+			pair(
+				"Flame edge",
+				V(x - s * w * 0.23, 10.63, z + w * 0.46),
+				V(w * 0.22, 14.2, 0.22),
+				if j == 0 then ember else cinnabar,
+				0.17 + j * 0.08
+			)
+			pair(
+				"Hot thread",
+				V(x - s * w * 0.31, 10.63, z + w * 0.55),
+				V(0.1, 13.8, 0.1),
+				if j == 0 then gold else ember,
+				0.24
+			)
+			for _, h in ipairs({ 3.4, 16.85, 18.05 }) do
+				pair("Collar", V(x, h, z), V(0.7, w * 1.45, w * 1.45), RGB(69, 32, 28), 0.2, math.pi / 2, cyl)
+				pair("Rim", V(x, h + 0.29, z), V(0.12, w * 1.49, w * 1.49), gold, 0.16, math.pi / 2, cyl)
+			end
+			for k = 0, 2 do
+				pair(
+					"Bracket",
+					V(x, 17.54 + k * 0.76, z + 0.2),
+					V(3.6 + 2 * k, 0.56, 4.3 + k),
+					if k == 1 then ember else wine,
+					0.07
+				)
+			end
+		end
+		-- The cheek folds around the edges of the recessed throat.
+		strand(
+			"Orbit",
+			{ q(11.1, 12, 3.1), q(10.3, 15.3, 3.1), q(8.6, 16.62, 3.1), q(3, 17.03, 3.1), q(0.05, 17.52, 3.1) },
+			3.86,
+			1.8,
+			RGB(38, 12, 18),
+			RGB(111, 39, 29),
+			0.15
+		)
+		strand(
+			"Mandible",
+			{ q(10.89, 10.1, 3.3), q(9.68, 6.42, 3.3), q(8.22, 4.91, 3.3), q(5.3, 3.67, 3.3), q(0.05, 3.09, 3.3) },
+			3.11,
+			1.62,
+			umber,
+			RGB(63, 55, 53),
+			0.23
+		)
+		strand(
+			"Cheekbone",
+			{ q(11.22, 15.79, 4.5), q(10.18, 14.32, 4.5), q(10.39, 11.91, 4.5), q(9.55, 9.11, 4.5) },
+			1.24,
+			0.1,
+			RGB(134, 75, 53),
+			RGB(72, 46, 39),
+			0.19
+		)
+		for j = 0, 3 do
+			local x = 0.84 + 1.53 * j + rand(-0.18, 0.18)
+			local y = 17.02 - 0.027 * x * x + rand(-0.18, 0.15)
+			local len = rand(1.18, 2.28)
+			local c = bone:Lerp(RGB(124, 148, 155), rand(0, 0.8))
+			thorn(
+				"Crown",
+				q(x, y, 4.88),
+				q(x + rand(-0.49, 0.26), y - len, 4.88),
+				rand(1.15, 1.68),
+				1.05,
+				c,
+				0.20 + rand(0, 0.12)
+			)
+			if j > 0 then
+				local base = 3.03 + 0.04 * x * x
+				thorn(
+					"Bicuspid",
+					q(x + 0.2, base, 4.91),
+					q(x + rand(-0.36, 0.68), base + rand(1.02, 1.96), 4.91),
+					rand(0.94, 1.38),
+					1.22,
+					RGB(85, 120, 138),
+					0.3
+				)
+			end
+		end
+		-- Long curved canines lean into the empty central vault with an
+		-- irregular light-facing facet and a worn, discoloured root.
+		local high = rand(10.35, 11.86)
+		strand(
+			"Tusk",
+			{ q(7.03, 16.45, 4.91), q(7.95, 15.84, 4.91), q(8.08, 14.22, 4.91), q(7.74, 13.07, 4.91) },
+			2.3,
+			1.15,
+			RGB(122, 100, 80),
+			bone,
+			0.21
+		)
+		thorn(
+			"Tusk",
+			q(7.75, 13.42, 4.92),
+			q(6.41 + rand(-0.37, 0.4), high, 4.92),
+			1.66,
+			1.21,
+			RGB(186, 195, 184),
+			0.28
+		)
+		line("Glaze", q(7.73, 14.23, 5.96), q(7.47, 13.06, 5.96), 0.132, 0.16, RGB(226, 198, 148), 0.31)
+		thorn("Hook", q(7.51, 4.83, 4.65), q(6.68, rand(7.75, 9.1), 4.65), 2.02, 1.41, RGB(117, 155, 171), 0.29)
+		thorn("Hook", q(9.34, 6.26, 4.14), q(8.28, rand(7.69, 8.73), 4.14), 1, 1.23, RGB(86, 101, 112), 0.27)
+		-- Thorny buttresses root the threshold to the water. The offshoots
+		-- cross in front of some pillars and behind others.
+		local bend = rand(-1.31, 1.25)
+		strand("Buttress", {
+			q(11.6, 2.54, 7.8),
+			q(15.6, 4.91, 7.8),
+			q(17.7 + bend, 8.15, 7.8),
+			q(16 + bend, 11.01, 7.8),
+			q(16.9, 13.48, 7.8),
+			q(20, 14.32, 7.8),
+		}, 3.13, 0.08, RGB(27, 18, 27), RGB(87, 46, 41), 0.23)
+		strand(
+			"Heartwood",
+			{ q(13.5, 2.34, 9.1), q(16.21, 5, 9.1), q(17.94 + bend, 8.19, 9.1), q(16.23 + bend, 10.88, 9.1) },
+			0.48,
+			0.065,
+			RGB(96, 39, 28),
+			RGB(140, 60, 36),
+			0.29
+		)
+		strand("Briar", {
+			q(19.8, 3.37, 5),
+			q(22, 7.83, 5),
+			q(21.77, 10.53 + bend, 5),
+			q(23.57, 12.84 + bend, 5),
+			q(23.85, 15.59 + bend, 5),
+		}, 1.95, 0.1, RGB(20, 13, 19), RGB(58, 27, 31), 0.31)
+		strand(
+			"Briar",
+			{ q(22.03, 7.63, 5), q(24.54, 8.81, 5), q(26.44, 11.41 + bend, 5) },
+			0.83,
+			0.05,
+			RGB(43, 25, 28),
+			RGB(74, 49, 46),
+			0.32
+		)
+		for j = 0, 4 do
+			local x = 5.5 + j * 4.1
+			local y = rand(2.62, 4.2)
+			local z = 12.8 + j * 0.18
+			local col = if j % 2 == 0 then RGB(31, 32, 39) else RGB(52, 29, 31)
+			strand(
+				"Root",
+				{ q(x, y, z), q(x + 1.64, y - 0.42, z), q(x + 3.62, 0.93, z), q(x + rand(5, 7.4), 0.35, z) },
+				rand(1.4, 2.67),
+				0.15,
+				col,
+				RGB(17, 33, 39),
+				0.26
+			)
+			thorn(
+				"Spur",
+				q(x + 2, y - 0.78, z),
+				q(x + rand(2.7, 4.2), y + rand(0.36, 2.98), z),
+				rand(0.62, 1.26),
+				0.82,
+				RGB(48, 37, 37),
+				0.36
+			)
+		end
+		-- Pendant bronze bells on either wing
+		for j = 1, 2 do
+			local x = s * (22 + j * 2.1)
+			local y = 12.5 + j * 1.68 + rand(-1.4, 1.4)
+			pair("Silk cord", V(x, (y + 22) / 2, 4.5), V(0.105, 22 - y, 0.105), RGB(119, 51, 34), 0.26)
+			pair("Bell", V(x, y, 4.5), V(0.96, 1.26, 1), RGB(147, 51, 20), 0.26, 0, ball)
+			pair("Bell lip", V(x, y - 0.5, 4.5), V(1.1, 0.15, 1.1), gold, 0.29)
+			pair("Tassel", V(x, y - 1.55, 4.5), V(0.19, rand(1.4, 3.5), 0.21), cinnabar, 0.3)
+		end
+	end
+	-- Deep swept roof. Each band has a differently curved profile.
+	local function eave(x)
+		return 20.38 + 3.45 * (math.abs(x) / 29) ^ 4
+	end
+	for _, s in ipairs(sides) do
+		for j = 0, 8 do
+			local a = 29 * j / 9
+			local b = 29 * (j + 1) / 9
+			local function roofLine(offset, z, w, d, color)
+				line("Eave", V(s * a, eave(a) + offset, z), V(s * b, eave(b) + offset, z), w, d, color, 0.008 * a)
+			end
+			roofLine(0.3, 0, 2.26, 16.8, RGB(55, 14, 20))
+			roofLine(-0.67, 8.55, 0.36, 0.76, cinnabar)
+			roofLine(0.25, 8.64, 0.35, 0.7, RGB(206, 69, 20))
+			roofLine(0.7, 8.77, 0.13, 0.42, gold)
+			roofLine(1.55, 0.3, 1.33, 17.3, slate)
+			roofLine(2.18, 8.9, 0.18, 0.4, RGB(45, 66, 74))
+		end
+		-- Inlaid fan of dark tiles narrowing to the ridge.
+		for j = 0, 9 do
+			local w = 22.6 - j * 1.87
+			pair(
+				"Slate course",
+				V(s * w * 0.5, 22.9 + j * 0.835, -0.65),
+				V(w + 0.28, 1.06, 13 - j * 0.28),
+				if j % 2 == 0 then slate else RGB(11, 17, 30),
+				0.15
+			)
+		end
+		local ridge =
+			{ V(0, 32.84, 6.9), V(4.1, 29.42, 6.9), V(10.6, 26.14, 6.9), V(18.7, 23.6, 6.9), V(25.3, 23.85, 6.9) }
+		for i = 2, #ridge do
+			local a, b = ridge[i - 1], ridge[i]
+			local p, q = V(a.X * s, a.Y, a.Z), V(b.X * s, b.Y, b.Z)
+			line("Verge", p, q, 1.21, 1.26, RGB(51, 79, 95), 0.11)
+			line("Gilt edge", p + V(0, -0.36, 0.66), q + V(0, -0.36, 0.66), 0.18, 0.21, RGB(217, 80, 32), 0.14)
+		end
+		for j = 0, 16 do
+			local x = 1.6 * j + 0.76
+			pair(
+				"Rafter end",
+				V(x * s, eave(x) - 0.19, 8.87),
+				V(0.54, rand(0.47, 0.82), 0.61),
+				RGB(224, 111, 36):Lerp(wine, rand(0.08, 0.66)),
+				0.013 * x,
+				math.pi / 4
+			)
+		end
+	end
+	-- Blackened temple crest, with a smouldering vertical fissure between brow plates.
+	for _, s in ipairs(sides) do
+		local function q(x, y, z)
+			return V(s * x, y, z)
+		end
+		strand(
+			"Brow",
+			{ q(0.12, 26.47, 8), q(2.18, 27.82, 8), q(4.93, 27.68, 8), q(7.06, 28.71, 8) },
+			1.08,
+			0.07,
+			RGB(105, 42, 30),
+			RGB(83, 95, 96),
+			0.16
+		)
+		strand(
+			"Lower lid",
+			{ q(0.04, 23.66, 8), q(1.55, 24.56, 8), q(2.49, 26.04, 8), q(4.34, 26.38, 8) },
+			0.86,
+			0.11,
+			RGB(86, 40, 30),
+			RGB(60, 58, 62),
+			0.19
+		)
+		line("Lid", q(0.22, 25.12, 8.68), q(1.85, 26.4, 8.68), 0.23, 0.18, cinnabar, 0.19)
+		-- Broken rake tiles and the outward curl of the wing.
+		strand(
+			"Finial",
+			{ q(25.48, 24.39, 7.54), q(28.2, 25.21, 7.54), q(30.16, 27.1, 7.54), q(30.17, 29.27, 7.54) },
+			1.91,
+			0.11,
+			slate,
+			RGB(68, 63, 56),
+			0.15
+		)
+		for j = 1, 7 do
+			local x = rand(9, 27.4)
+			local y = eave(x) - 1.16
+			thorn(
+				"Splinter",
+				q(x, y, 8.76),
+				q(x + rand(-1.4, 0.49), y - rand(0.5, 2.13), 8.76),
+				rand(0.28, 0.99),
+				0.66,
+				RGB(53, 16, 20),
+				0.16
+			)
+		end
+	end
+	pair("Coal", V(0, 25.68, 8.64), V(0.42, 2.39, 0.42), RGB(244, 113, 37), 0.26, 0, ball)
+	-- Two swept crescents. Endpoints follow a cubic and the tip tapers to a point.
+	local function horn(s, a, b, c, d, width, depth)
+		local function path(u)
+			local v = 1 - u
+			local p = a * v ^ 3 + b * (3 * v * v * u) + c * (3 * v * u * u) + d * u ^ 3
+			return V(s * p.X, p.Y, depth)
+		end
+		for i = 0, 15 do
+			local u = i / 16
+			local from, to = path(u), path(u + 1 / 16)
+			local w = width * (1 - u) ^ 0.88 * (1 + 0.045 * math.sin(31 * u))
+			local base = RGB(22, 19, 29):Lerp(RGB(126, 143, 147), u ^ 2.1)
+			line("Horn", from, to, w, w, base, 0.34 - u * 0.18, cyl)
+			pair("Horn joint", from, V(w, w, w), base, 0.34 - u * 0.18, 0, ball)
+			local tangent = (to - from).Unit
+			local offset = V(tangent.Y, -tangent.X, 0) * (s * w * 0.31) + V(0, 0, w * 0.41)
+			line("Cold edge", from + offset, to + offset, 0.055 + 0.084 * w, 0.11, RGB(82, 125, 136), 0.18)
+			if i % 3 == 1 and i < 12 then
+				local mid = from:Lerp(to, 0.33)
+				line("Horn stria", mid, mid + tangent * 0.13, w * 1.074, w * 1.074, RGB(52, 37, 35), 0.23, cyl)
+			end
+		end
+	end
+	for _, s in ipairs(sides) do
+		horn(s, V(14, 22, 0), V(27, 27, 0), V(29.4, 37.2, 0), V(18.2, 39.4, 0), 4.5, -1)
+		horn(s, V(8.7, 25, 0), V(17.4, 29, 0), V(15.57, 35, 0), V(11.16, 36.3 + s * 0.42, 0), 2.42, -0.5)
+		-- Tapered light columns and broken footlights, well clear of the roof.
+		for j = 0, 2 do
+			local x = s * (41 + j * 18)
+			local z = if j == 0 then -7 else -14 + j * 7
+			local h = if j == 0 then 15 else (if j == 1 then 24 else 11)
+			for k = 0, 7 do
+				local strength = (1 - k / 8) ^ 1.48
+				local color = ink:Lerp(RGB(48, 181, 229), strength * 0.84)
+				pair(
+					"Beacon",
+					V(x, h * (k + 0.5) / 8, z),
+					V(h / 8 + 0.03, 0.8 + strength * 1.29, 0.8 + strength * 1.29),
+					color,
+					0.21 + j * 0.07,
+					math.pi / 2,
+					cyl,
+					0.19 + 0.42 * (k / 8)
+				)
+			end
+			pair("Beam foot", V(x, 0.48, z), V(0.96, 4.24, 4.24), RGB(50, 163, 218), 0.22, math.pi / 2, cyl, 0.25)
+			pair("Pool light", V(x, 0.16, z), V(0.31, 6, 6), frost, 0.31, math.pi / 2, cyl, 0.5)
+		end
+	end
+	local previous, pulseFrame = -1, -1
+	return function(t)
+		local phase = math.floor(math.clamp(t - CUE.fire, 0, 0.86) * 36)
+		if phase >= 30 and pulseFrame ~= math.floor(t * 24) then
+			pulseFrame = math.floor(t * 24)
+			for _, data in ipairs(coals) do
+				local shimmer = 0.87 + 0.085 * math.sin(t * 6.47 + data[5]) + 0.045 * math.sin(t * 13 + data[5] * 2)
+				data[1].Color = ink:Lerp(data[2], shimmer)
+			end
+		end
+		if previous == phase then
+			return
+		end
+		previous = phase
+		for _, data in ipairs(palette) do
+			local p, c, delay, optical = table.unpack(data)
+			local lit = ease(delay, delay + 0.33, t - CUE.fire)
+			p.Color = ink:Lerp(c, lit)
+			if optical then
+				p.Transparency = 1 - (1 - optical) * lit
+			end
+		end
+	end
+end
+
+-- Bake the reflected elevation once in memory from the actual built pieces.
+-- Project the corners from the mid-dolly position, then advect rows in
+-- opposing currents. The upright gate never moves with the water.
+local function buildReflection(run, gate, lightGate)
+	local parts = {}
+	for _, p in ipairs(gate:GetChildren()) do
+		if p.Name == "Echo" and p:IsA("BasePart") then
+			table.insert(parts, p)
+		end
+	end
+	local function bake()
+		local W, H = 720, 176
+		local img = Assets:CreateEditableImage({ Size = Vector2.new(W, H) })
+		if not img then
+			return nil
+		end
+		own(run, img)
+		local source = buffer.create(W * H * 4)
+		local result = buffer.create(W * H * 4)
+		-- Paint from far to near. Coordinates are 4 pixels per stud.
+		table.sort(parts, function(a, b)
+			return a.Position.Z < b.Position.Z
+		end)
+		lightGate(CUE.fire + 1.1)
+		local function paint(p)
+			local cf = p.CFrame
+			local isWedge = p:IsA("WedgePart")
+			local u = if isWedge then cf.UpVector else cf.RightVector
+			local v = if isWedge then cf.ZVector else cf.UpVector
+			local p0 = p.Position - origin
+			local zoom = 126 / (126 - p0.Z)
+			local cx = W / 2 + p0.X * zoom * 4
+			local cy = ((6.2 - p0.Y) * zoom - 6.2) * 4
+			local sx = (if isWedge then p.Size.Y else p.Size.X) * 2 * zoom
+			local sy = (if isWedge then p.Size.Z else p.Size.Y) * 2 * zoom
+			sx = math.max(0.63, sx)
+			sy = math.max(0.63, sy)
+			local dx = math.abs(u.X * sx) + math.abs(v.X * sy)
+			local dy = math.abs(u.Y * sx) + math.abs(v.Y * sy)
+			local c = p.Color
+			local strength = 1 - p.Transparency
+			local round = not isWedge and p.Shape == ball
+			local r = math.min(255, c.R * 376 * strength)
+			local g = math.min(255, c.G * 325 * strength)
+			local b = math.min(255, c.B * 304 * strength)
+			for y = math.max(0, math.floor(cy - dy)), math.min(H - 1, math.ceil(cy + dy)) do
+				local h = cy - y
+				local tide = 0.87 + 0.09 * math.sin(y * 0.87) + 0.06 * math.cos(y * 0.24)
+				for x = math.max(0, math.floor(cx - dx)), math.min(W - 1, math.ceil(cx + dx)) do
+					local offset = x - cx
+					local a = (offset * u.X + h * u.Y) / sx
+					local z = (offset * v.X + h * v.Y) / sy
+					if
+						math.abs(a) <= 1
+						and math.abs(z) <= 1
+						and (not isWedge or a <= z)
+						and (not round or a * a + z * z <= 1)
+					then
+						local index = 4 * (y * W + x)
+						local glint = tide
+							* (0.68 + 0.48 * math.noise(x * 0.055, y * 0.72, 1.74) + 0.14 * math.sin(x * 0.7 + y * 0.4))
+						glint = math.clamp(glint, 0.21, 1)
+						buffer.writeu8(source, index, r * glint)
+						buffer.writeu8(source, index + 1, g * glint + math.min(6, 255 - g * glint))
+						buffer.writeu8(source, index + 2, b * glint + math.min(14, 255 - b * glint))
+						buffer.writeu8(source, index + 3, 249 - y * 0.44)
+					end
+				end
+			end
+		end
+		for _, p in ipairs(parts) do
+			paint(p)
+		end
+		local slate = block(gate, "Undertow", V(180, 44, 0.06), CF(at(0, -22, 0)), ink, smooth, nil, 1)
+		local canvas = make("SurfaceGui", "Reflected light", slate, {
+			Face = Enum.NormalId.Back,
+			AlwaysOnTop = false,
+			LightInfluence = 0,
+			SizingMode = Enum.SurfaceGuiSizingMode.FixedSize,
+			CanvasSize = Vector2.new(W, H),
+		})
+		local surface = make("ImageLabel", "Refraction", canvas, {
+			Size = UDim2.fromScale(1, 1),
+			BackgroundTransparency = 1,
+			ImageTransparency = 1,
+			ImageContent = Content.fromObject(img),
+		})
+		local row = W * 4
+		local function animate(t)
+			-- Different wavelengths keep distant eaves legible while the
+			-- nearest reflection breaks into separate rippling strokes.
+			for y = 0, H - 1 do
+				local depth = y / H
+				local macro = math.sin(0.173 * y + 2.41 * t)
+				local short = math.noise(y * 0.46, t * 1.73, 7.91)
+				local offset =
+					math.round((1.4 + 6 * depth) * (macro * 0.68 + short * 2.65) + 1.04 * math.sin(y * 1.17 - t * 4))
+				local sample = math.clamp(
+					y + math.round((0.45 + depth * 2.4) * math.noise(y * 0.38, 1.34 * t, 2.16) * 2.6),
+					0,
+					H - 1
+				)
+				local left = math.max(0, offset)
+				local right = math.max(0, -offset)
+				buffer.copy(result, y * row + 4 * left, source, sample * row + 4 * right, row - 4 * math.abs(offset))
+			end
+			img:WritePixelsBuffer(Vector2.zero, img.Size, result)
+			surface.ImageTransparency = 1 - 0.94 * ease(CUE.fire + 0.04, CUE.fire + 0.76, t)
+		end
+		animate(0)
+		return animate
+	end
+	local ok, animate = false, nil
+	if PROCEDURAL_SKY then
+		ok, animate = pcall(bake)
+	end
+	lightGate(0)
+	if ok and animate then
+		-- Detach originals, which still receive the lighting cues. Their
+		-- owning folder is disposed even if a cast is cancelled mid-reveal.
+		local stash = own(run, make("Folder", "Reflection geometry", nil))
+		for _, p in ipairs(parts) do
+			p.Parent = stash
+		end
+	else
+		local waves = {}
+		for _, p in ipairs(parts) do
+			local v = p.Position - origin
+			table.insert(waves, { p, p.CFrame, v.X * 0.047 - v.Y * 1.3, sat(-v.Y / 24) })
+		end
+		animate = function(t)
+			for _, wave in ipairs(waves) do
+				local p, cf, a, d = table.unpack(wave)
+				p.CFrame = cf
+					+ V(math.sin(t * 3.2 + a) * (0.19 + d * 0.64), 0.19 * math.sin(a * 0.47 - t * 2.49) * d, 0)
+			end
+		end
+	end
+	local last = -1
+	return function(t)
+		if t < CUE.fire or t > CUE.cut then
+			return
+		end
+		local f = math.floor(t * 30)
+		if f ~= last then
+			last = f
+			animate(t)
+		end
+	end
+end
+
+-- A few rising sparks, picked up only in the light of the eaves.
+local function buildAsh(gate)
+	local rng = Random.new(7943)
+	local specks = {}
+	for i = 1, 82 do
+		local s = if i % 2 == 0 then -1 else 1
+		local x = rng:NextNumber(5.5, 36) * s
+		local z = rng:NextNumber(10, 39)
+		local size = rng:NextNumber(0.045, 0.145)
+		local p = block(
+			gate,
+			"Cinder",
+			V(size * 0.66, size * rng:NextNumber(1, 2.2), size * 0.56),
+			CF(at(x, 0, z)),
+			if i % 4 == 0 then RGB(248, 142, 56) else RGB(194, 44, 18),
+			neon,
+			nil,
+			1
+		)
+		table.insert(specks, { p, x, z, rng:NextNumber(0, 1), rng:NextNumber(0.17, 0.52) })
+	end
+	return function(t)
+		if t < CUE.fire then
+			return
+		end
+		local lit = ease(CUE.fire, CUE.fire + 0.5, t) * (1 - ease(CUE.cut - 0.3, CUE.cut, t))
+		for i, spark in ipairs(specks) do
+			local p, x, z, seed, speed = table.unpack(spark)
+			local u = (seed + t * speed) % 1
+			local dy = u * (14 + 10 * seed)
+			local dx = math.sin(t * 1.7 + i * 0.82 + u * 5) * 1.04 + u * 2
+			p.CFrame = CF(at(x + dx, 1.34 + dy, z)) * rot(0, 0, dx * 0.52)
+			p.Transparency = 1 - lit * math.sin(math.pi * u) * (0.54 + 0.29 * math.sin(i + t * 7))
+		end
+	end
+end
+
+-- Use only a frozen visual double of the local player. No animation IDs.
+-- R15 uses the avatar's upper/lower arms. R6 gets two-piece sleeve proxies.
+local function buildActor(run, character, actor)
+	local archivable = character.Archivable
+	character.Archivable = true
+	local ok, body = pcall(function()
+		return character:Clone()
+	end)
+	character.Archivable = archivable
+	assert(ok and body, "Avatar is not cloneable yet")
+	own(run, body)
+	local root = assert(body:FindFirstChild("HumanoidRootPart"), "Missing root")
+	local head = assert(body:FindFirstChild("Head"), "Missing head")
+	local chest = assert(body:FindFirstChild("UpperTorso") or body:FindFirstChild("Torso"), "Use a standard avatar")
+	local hum = body:FindFirstChildOfClass("Humanoid")
+	if hum then
+		hum.RequiresNeck = false
+		hum.BreakJointsOnDeath = false
+		hum.AutomaticScalingEnabled = false
+		hum.DisplayDistanceType = Enum.HumanoidDisplayDistanceType.None
+		hum.HealthDisplayType = Enum.HumanoidHealthDisplayType.AlwaysOff
+	end
+	-- Strip all behavior and rig links while the clone is detached.
+	for _, v in ipairs(body:GetDescendants()) do
+		if
+			v:IsA("LuaSourceContainer")
+			or v:IsA("Tool")
+			or v:IsA("ForceField")
+			or v:IsA("Animator")
+			or v:IsA("Constraint")
+			or v:IsA("JointInstance")
+			or v:IsA("WeldConstraint")
+			or v:IsA("BodyMover")
+			or v:IsA("LayerCollector")
+			or v:IsA("Sound")
+			or v:IsA("Light")
+			or v:IsA("ParticleEmitter")
+			or v:IsA("Trail")
+			or v:IsA("Beam")
+			or v:IsA("Highlight")
+		then
+			v:Destroy()
+		end
+	end
+	local rootFrame = root.CFrame
+	local lowest = math.huge
+	for _, name in ipairs({ "LeftFoot", "RightFoot", "Left Leg", "Right Leg" }) do
+		local foot = body:FindFirstChild(name)
+		if foot then
+			lowest = math.min(lowest, rootFrame:PointToObjectSpace(foot.Position).Y - 0.5 * foot.Size.Y)
+		end
+	end
+	if lowest == math.huge then
+		lowest = -3
+	end
+	local base = CF(at(0, -lowest + 0.04, 24)) * rot(0, math.pi, 0)
+	for _, v in ipairs(body:GetDescendants()) do
+		if v:IsA("BasePart") then
+			local world = base * rootFrame:ToObjectSpace(v.CFrame)
+			fix(v)
+			v.LocalTransparencyModifier = 0
+			v.CFrame = world
+		elseif v:IsA("Decal") then
+			v.LocalTransparencyModifier = 0
+		end
+	end
+	root.Transparency = 1
+	body.Name = "Invoker"
+	body.Parent = actor
+	local scale = math.clamp(chest.Size.X / 1.95, 0.74, 1.26)
+
+	-- Reserve the foreground plane for the gesture. Use a little more depth
+	-- than the head so that the automaton's hands clear the face and fringe.
+	local center = head.Position + V(0, -0.72 * scale, math.max(1.18 * scale, head.Size.Z * 0.5 + 0.61 * scale))
+	local signs = {}
+	local function axis(a, b)
+		local right = (b - a).Unit
+		local up = V(0, 0, 1):Cross(right)
+		if up.Magnitude < 0.01 then
+			up = V(0, 1, 0)
+		end
+		return CFrame.fromMatrix((a + b) * 0.5, right, up.Unit)
+	end
+	for _, s in ipairs({ -1, 1 }) do
+		local label = if s == 1 then "Left" else "Right"
+		local upper = body:FindFirstChild(label .. "UpperArm")
+		local lower = body:FindFirstChild(label .. "LowerArm")
+		local hand = body:FindFirstChild(label .. "Hand") or body:FindFirstChild(label .. " Arm")
+		local raw = if hand then hand.Color else head.Color
+		if hand then
+			hand.Transparency = 1
+		end
+		local dark = 1 - ease(0.13, 0.46, 0.24 * raw.R + 0.65 * raw.G + 0.11 * raw.B)
+		-- Graphite hand wraps on dark avatars. Preserve the player's own colour
+		-- on lighter hands. The bronze piping is shaped geometry, not a filter.
+		local skin = raw:Lerp(RGB(108, 99, 110), dark * 0.93)
+		local palmColor = skin:Lerp(RGB(43, 35, 49), 0.17 + 0.19 * dark)
+		local finger = skin:Lerp(RGB(177, 151, 137), dark * 0.43)
+		local crease = skin:Lerp(RGB(33, 17, 25), 0.50)
+		local edge = if s < 0 then RGB(153, 82, 51) else RGB(52, 115, 142)
+		local piping = RGB(148, 86, 47)
+		if not (upper and lower) then
+			upper = block(actor, "Sleeve", V(0.69, 1, 0.68) * scale, base, chest.Color)
+			lower = block(actor, "Wrist", V(0.51, 1, 0.5) * scale, base, raw)
+		end
+		local shoulder = chest.Position + V(s * (chest.Size.X * 0.5 + upper.Size.X * 0.32), chest.Size.Y * 0.28, 0)
+		local pieces = {}
+		-- Final coordinates are relative to the lock, in front elevation.
+		local function P(x, y, z)
+			return V(s * x, y, z)
+		end
+		local function piece(name, size, frame, tint, shape, mat)
+			local p = block(actor, name, size * scale, base, tint, mat or smooth, shape)
+			local cf = CF(frame.Position * scale) * frame.Rotation
+			table.insert(pieces, { p, cf })
+		end
+		local function rod(name, a, b, w, c, mat)
+			piece(name, V((b - a).Magnitude, w, w), axis(a, b), c, cyl, mat)
+		end
+		local function joint(pos, w, c)
+			piece("Knuckle", V(w, w, w), CF(pos), c, ball)
+		end
+		local function digit(points, w, c, accent)
+			for k = 2, #points do
+				local a, b = points[k - 1], points[k]
+				local width = w * (1 - 0.069 * (k - 2))
+				local col = c:Lerp(RGB(198, 155, 130), 0.041 * (k - 2))
+				rod("Phalanx", a, b, width, col)
+				joint(b, width, col)
+				if k == 2 then
+					joint(a, width, col)
+				end
+				local delta = b - a
+				if k > 2 then
+					local x = delta.Unit
+					rod("Fold", a + x * 0.017, a + x * 0.031, width * 1.018, crease)
+				end
+				if accent then
+					local side = V(delta.Y, -delta.X, 0).Unit * s
+					local shift = (side * 0.34 + V(0, 0, 0.37)) * width
+					rod("Edge light", a + shift, b + shift, 0.013, edge, neon)
+				end
+			end
+			local a, b = points[#points - 1], points[#points]
+			local normal = V(0, 0, w * 0.399)
+			local tangent = (b - a).Unit
+			rod(
+				"Tip inlay",
+				b + normal - tangent * 0.058,
+				b + normal + tangent * 0.007,
+				w * 0.36,
+				if dark > 0.5 then RGB(61, 36, 44) else c:Lerp(RGB(250, 204, 189), 0.35)
+			)
+		end
+		-- Rounded palm built from overlapping tapered pads, tilted inward.
+		rod("Palm heel", P(0.415, -0.302, -0.025), P(0.308, 0.005, 0.012), 0.366, palmColor)
+		rod("Outer palm", P(0.487, -0.212, -0.046), P(0.455, 0.087, 0.003), 0.251, palmColor)
+		joint(P(0.367, -0.059, 0), 0.418, palmColor)
+		rod("Palm line", P(0.568, -0.203, 0.047), P(0.552, 0.046, 0.075), 0.021, edge, neon)
+		-- A single peaked pair frames an open triangle. Depth and unequal
+		-- wrist rotations determine which finger is visible at each crossing.
+		digit(
+			{ P(0.352, 0.106, 0.016), P(0.173, 0.472, 0.022), P(0.082, 0.704, 0.036), P(0.056, 0.836, 0.046) },
+			0.142,
+			finger,
+			true
+		)
+		local top = if s < 0 then 0.26 else 0.085
+		digit(
+			{ P(0.489, 0.099, 0.027), P(0.255, 0.22, top * 0.83), P(-0.075, 0.389, top), P(-0.146, 0.497, top - 0.07) },
+			0.135,
+			finger:Lerp(RGB(148, 111, 104), 0.15),
+			true
+		)
+		local level = if s < 0 then -0.024 else 0.077
+		local depth = if s < 0 then 0.236 else 0.303
+		digit({
+			P(0.455, 0.015 + level, 0.125),
+			P(0.212, 0.046 + level, depth),
+			P(-0.078, 0.107 + level, depth),
+			P(-0.272, 0.15 + level, 0.154),
+		}, 0.133, finger, false)
+		local low = if s < 0 then -0.157 else -0.238
+		digit(
+			{
+				P(0.47, -0.113, 0.086),
+				P(0.252, low, 0.201),
+				P(-0.026, low + 0.02, 0.257),
+				P(-0.194, low + 0.068, 0.188),
+			},
+			0.115,
+			skin,
+			false
+		)
+		local lift = if s < 0 then 0.086 else -0.029
+		digit(
+			{
+				P(0.362, -0.259, 0.107),
+				P(0.243, -0.198 + lift, 0.26),
+				P(0.043, -0.083 + lift, 0.352),
+				P(-0.071, -0.049 + lift, 0.339),
+			},
+			0.163,
+			finger:Lerp(skin, 0.34),
+			false
+		)
+		local bandStart = P(0.264, 0.286, 0.02)
+		local ringDir = V(-s * 0.44, 0.9, 0).Unit
+		rod("Votive ring", bandStart, bandStart + ringDir * 0.042, 0.153, RGB(161, 94, 43))
+		rod("Fine gold", bandStart, bandStart + ringDir * 0.012, 0.157, piping, neon)
+		local cuff = block(actor, "Bound wrist", V(0.58, 0.289, 0.55) * scale, base, RGB(33, 27, 44))
+		local trim = block(actor, "Worn brass", V(0.592, 0.023, 0.562) * scale, base, RGB(112, 60, 31), neon)
+		local function align(part, a, b)
+			local up = (a - b).Unit
+			local right = up:Cross(V(0, 0, -1)).Unit
+			part.Size = V(part.Size.X, (b - a).Magnitude + 0.11 * scale, part.Size.Z)
+			part.CFrame = CFrame.fromMatrix((a + b) * 0.5, right, up)
+		end
+		table.insert(signs, function(t)
+			local inward = ease(0.025, 0.785, t)
+			local rotate = ease(0.19, 0.86, t)
+			local settle = math.sin(math.pi * ease(0.63, 0.95, t))
+			local handFrame = CF(
+				center
+					+ V(
+							s * (0.67 * (1 - inward) - 0.016 * settle),
+							-0.48 * (1 - inward) + 0.028 * settle,
+							s * 0.225 * (1 - rotate)
+						)
+						* scale
+			) * rot(0.04 * (1 - rotate), s * 0.26 * (1 - rotate), s * 0.29 * (1 - rotate))
+			local wrist = handFrame:PointToWorldSpace(P(0.425, -0.316, -0.04) * scale)
+			local elbow = shoulder + V(s * (0.24 - 0.15 * inward), -1.15 + 0.14 * inward, 0.48 + 0.1 * inward) * scale
+			align(upper, shoulder, elbow)
+			align(lower, elbow, wrist)
+			cuff.CFrame = lower.CFrame * CF(0, -lower.Size.Y * 0.5 + 0.152 * scale, 0)
+			trim.CFrame = cuff.CFrame * CF(0, 0.084 * scale, 0)
+			for _, p in ipairs(pieces) do
+				p[1].CFrame = handFrame * p[2]
+			end
+		end)
+	end
+	local key = lamp(actor, center + V(-1.85, 1.84, 2.46) * scale, RGB(255, 190, 149), 4.8, 8)
+	local cool = lamp(actor, center + V(1.9, 0.64, 1.37) * scale, RGB(118, 194, 255), 3.3, 6)
+	local rim = lamp(actor, head.Position + V(-1.1, 1.6, -1.48) * scale, RGB(254, 70, 29), 5.3, 7)
+	local posed = false
+	local function pose(t)
+		if not posed then
+			for _, move in ipairs(signs) do
+				move(t)
+			end
+			posed = t >= 0.95
+		end
+		local wide = t >= CUE.water
+		local light = ease(CUE.fire, CUE.fire + 0.36, t)
+		key.Brightness = if wide then 1.5 + 2.8 * light else 4.8
+		cool.Brightness = if wide then 1.4 + 1.8 * light else 3.3
+		rim.Brightness = if wide then 3.6 + 3.5 * light else 5.3
+	end
+	return pose, center + V(0, 0.26, -0.135) * scale, scale
+end
+
+-- Local ceramic test rig. Slice each box at construction, then move the
+-- resulting sections as rigid pieces. All strike heights share one table.
+local function buildTarget(stage, origin)
+	local vec, cf, rgb = Vector3.new, CFrame.new, Color3.fromRGB
+	local neon, alloy = Enum.Material.Neon, Enum.Material.Metal
+	local ivory, graphite, brass = rgb(232, 221, 195), rgb(35, 43, 57), rgb(175, 112, 52)
+	local ice, red, hot = rgb(105, 247, 255), rgb(255, 22, 29), rgb(255, 238, 214)
+	local heights = { 0, 0.84, 1.93, 2.82, 3.55, 4.33, 5.48, 6.12 }
+	local function hit(i)
+		return 0.48 + (7 - i) * 0.12 -- top to bottom, 0.48 to 1.08
+	end
+	local function saturate(x)
+		return math.clamp(x, 0, 1)
+	end
+	local function block(name, size, color, material, pos, alpha)
+		local p = Instance.new("Part")
+		p.Name, p.Anchored, p.CastShadow = name, true, false
+		p.CanCollide, p.CanTouch, p.CanQuery = false, false, false
+		p.Size, p.Color, p.Material = size, color, material or Enum.Material.SmoothPlastic
+		p.Position, p.Transparency = origin + pos, alpha or 0
+		p.Parent = stage
+		return p
+	end
+	local function lamp(pos, color, power)
+		local anchor = block("Bounce", vec(0.1, 0.1, 0.1), color, neon, pos, 1)
+		local light = Instance.new("PointLight")
+		light.Color, light.Range, light.Brightness = color, 10, power
+		light.Parent = anchor
+	end
+	lamp(vec(-3, 6, 3), rgb(255, 183, 132), 2.2)
+	lamp(vec(3, 4, 1.2), rgb(82, 183, 255), 1.7)
+
+	local groups, faces, strokes, chips = {}, {}, {}, {}
+	local function shell(side, x, lo, hi, z, width, depth, color, material)
+		for i = 1, 7 do
+			local a, b = math.max(lo, heights[i]), math.min(hi, heights[i + 1])
+			if b <= a then
+				continue
+			end
+			local slot = (i == 3 and math.abs(x) > 1) and side * 2 or side
+			local key = 5 * i + slot
+			local g = groups[key]
+			if not g then
+				g = { i = i, side = side, slot = slot, left = 10, right = -10, low = 10, high = 0, parts = {} }
+				groups[key] = g
+			end
+			g.left, g.right = math.min(g.left, x - width / 2), math.max(g.right, x + width / 2)
+			g.low, g.high = math.min(g.low, a), math.max(g.high, b)
+			local function add(y, h, seam)
+				local pos = vec(x, y, z)
+				local p = block(
+					"Section" .. i,
+					vec(width, h, depth),
+					seam and hot or color,
+					seam and neon or material,
+					pos,
+					seam and 1 or 0
+				)
+				table.insert(g.parts, { part = p, pos = pos })
+				if seam then
+					table.insert(faces, { part = p, at = hit(seam) })
+				end
+			end
+			add((a + b) / 2, b - a)
+			if a > lo then
+				add(a - 0.009, 0.025, i)
+			end
+			if b < hi then
+				add(b + 0.009, 0.025, i + 1)
+			end
+		end
+	end
+
+	for _, s in ipairs({ -1, 1 }) do
+		local shin, arm = s * 0.55, s * 1.52
+		shell(s, shin, 0, 0.38, 0.13, 0.91, 1.27, graphite, alloy)
+		shell(s, shin, 0.38, 1.27, 0, 0.8, 0.87, ivory)
+		shell(s, shin, 1.27, 1.51, 0, 0.65, 0.72, brass, alloy)
+		shell(s, shin, 1.51, 2.49, 0, 0.89, 0.93, ivory)
+		shell(s, arm, 2.39, 2.69, 0.06, 0.61, 0.77, graphite, alloy)
+		shell(s, arm, 2.69, 3.42, 0, 0.71, 0.93, ivory)
+		shell(s, arm, 3.42, 3.72, 0, 0.56, 0.63, graphite, alloy)
+		shell(s, arm, 3.72, 4.61, 0, 0.72, 0.93, ivory)
+		shell(s, arm, 4.61, 4.79, 0, 0.8, 1.01, brass, alloy)
+		shell(s, arm + 0.17 * s, 3.75, 4.57, 0.478, 0.09, 0.03, red, neon)
+	end
+	shell(0, 0, 2.49, 3.18, 0, 1.76, 0.95, graphite, alloy)
+	shell(0, 0, 2.57, 2.72, 0, 1.89, 1, brass, alloy)
+	shell(0, 0, 3.18, 4.82, 0, 2.11, 1.03, ivory)
+	shell(0, 0, 3.18, 4.82, 0.53, 0.57, 0.04, graphite, alloy)
+	shell(0, 0, 3.81, 4.16, 0.57, 0.35, 0.04, brass, alloy)
+	shell(0, 0, 3.91, 4.06, 0.61, 0.15, 0.04, ice, neon)
+	shell(0, 0, 4.82, 5.02, 0, 0.67, 0.71, brass, alloy)
+	shell(0, 0, 5.02, 6.12, 0, 1.31, 1.09, ivory)
+	shell(0, 0, 5.57, 5.89, 0.56, 1.23, 0.05, graphite, alloy)
+	shell(0, 0, 5.69, 5.77, 0.60, 0.96, 0.035, ice, neon)
+
+	for i = 2, 7 do
+		local y = heights[i]
+		local dir = (i % 2 == 0) and -1 or 1
+		for layer, thickness in ipairs({ 0.19, 0.085, 0.034 }) do
+			local p = block("Shear", vec(1, thickness, 0.025), layer == 3 and hot or red, neon, vec(0, y, 1), 1)
+			table.insert(strokes, { part = p, layer = layer, at = hit(i), y = y, dir = dir })
+		end
+		for j = 1, 6 do
+			local speed = dir * (3 + j * 1.75)
+			local p =
+				block("Spark", vec(0.07 + j * 0.034, 0.032, 0.034), j % 2 == 0 and hot or red, neon, vec(0, y, 0), 1)
+			table.insert(chips, {
+				part = p,
+				at = hit(i) + 0.03,
+				start = vec((j % 3 - 1) * 0.54, y, 0.72),
+				v = vec(speed, (j % 2 == 0 and 1 or -1) * (j + i) * 0.44, j * 0.42),
+			})
+		end
+	end
+	-- Staggered landing spots in X,Z keep fragments from occupying the same
+	-- space without physics. Band 3 slices both hands as well as the thighs.
+	local land = {
+		[2] = { [-1] = { -2.75, 0 }, [1] = { 1.95, 0 } },
+		[3] = {
+			[-2] = { -4.1, 0 },
+			[-1] = { -1.55, -1.55 },
+			[0] = { 1.67, -1.43 },
+			[1] = { 3.65, -1.55 },
+			[2] = {
+				5.44,
+				-0.25,
+			},
+		},
+		[4] = { [-1] = { -4.8, -1.6 }, [0] = { -2.72, -2.95 }, [1] = { 3.55, 0.05 } },
+		[5] = { [-1] = { -2.84, 1.34 }, [0] = { 2.6, -3.6 }, [1] = { 4.17, 1.31 } },
+		[6] = { [-1] = { -5.15, 1.4 }, [0] = { -0.1, -3.15 }, [1] = { 0.53, 1.6 } },
+		[7] = { [0] = { 2.35, 1.38 } },
+	}
+	return function(t)
+		for _, line in ipairs(strokes) do
+			local age, p, layer = t - line.at, line.part, line.layer
+			local fade = saturate(age / (0.28 - layer * 0.048))
+			p.Transparency = 1 - (1 - fade * fade) * (layer == 1 and 0.37 or 1)
+			if fade < 1 and age >= 0 then
+				local tip = -10 + 20 * saturate(age / 0.063)
+				local tail = -11 + 21 * saturate((age - 0.079) / 0.12)
+				local z = 0.94 + layer * 0.04
+				-- Project the foreground streak onto the same ray as the surface seam.
+				local y = line.y + (3.25 - line.y) * (z - 0.5) / 12.3
+				p.Size = vec(math.max(0.03, tip - tail), p.Size.Y, 0.025)
+				p.Position = origin + vec(line.dir * (tip + tail) / 2, y, z)
+			elseif age < 0 then
+				p.Transparency = 1
+			end
+		end
+		for _, face in ipairs(faces) do
+			local age = t - face.at - 0.03
+			face.part.Transparency = age < 0 and 1 or saturate((age - 0.27) / 0.86)
+			face.part.Color = hot:Lerp(red, saturate(age / 0.24))
+		end
+		for _, c in ipairs(chips) do
+			local u = t - c.at
+			local pos = c.start + c.v * u - vec(0, 14 * u * u, 0)
+			c.part.Transparency = (u < 0 or pos.Y < 0) and 1 or saturate((u - 0.09) / 0.26)
+			if c.part.Transparency < 1 then
+				c.part.CFrame = cf(origin + pos) * CFrame.Angles(0, 0, math.atan((c.v.Y - 28 * u) / c.v.X))
+			end
+		end
+		for _, g in pairs(groups) do
+			local i, side = g.i, g.side
+			if i == 1 then
+				continue
+			end
+			local dir = (i % 2 == 0) and -1 or 1
+			local slip = 1 - (1 - saturate((t - hit(i) - 0.035) / 0.176)) ^ 3
+			local u = math.max(0, t - 1.335 - i * 0.017)
+			local drift = 1 - (1 - saturate(u / 0.97)) ^ 2
+			local x = (g.left + g.right) / 2
+			local y = (g.low + g.high) / 2
+			local roll = drift * (dir * (1.06 + i * 0.27) + side * 0.83)
+			local support = (
+				math.abs(math.cos(roll)) * (g.high - g.low) + math.abs(math.sin(roll)) * (g.right - g.left)
+			) / 2
+			local rest = land[i][g.slot]
+			local dx = (dir * 0.55 + side * 0.08) * slip * (1 - drift) + (rest[1] - x) * drift
+			local dy = math.max(support + 0.025, y + i * 0.044 * slip + 1.4 * u - 11.5 * u * u)
+			local dz = drift * rest[2]
+			local pivot = cf(origin + vec(x + dx, dy, dz)) * CFrame.Angles(0, 0, roll) * cf(-x, -y, 0)
+			for _, entry in ipairs(g.parts) do
+				entry.part.CFrame = pivot * cf(entry.pos)
+			end
+		end
+	end
+end
+
+-- Persistent client UI and keyboard actions. The cast owns everything else.
+local gui = make("ScreenGui", "HollowTide", playerGui, {
+	ResetOnSpawn = false,
+	DisplayOrder = 1200,
+	ScreenInsets = Enum.ScreenInsets.None,
+	ClipToDeviceSafeArea = false,
+	ZIndexBehavior = Enum.ZIndexBehavior.Sibling,
+})
+local fade = make("Frame", "Shutter", gui, {
+	Size = UDim2.fromScale(1, 1),
+	BackgroundColor3 = Color3.new(0, 0, 0),
+	BackgroundTransparency = 1,
+	BorderSizePixel = 0,
+	ZIndex = 10,
+})
+local hint = make("TextLabel", "Key hint", gui, {
+	AnchorPoint = Vector2.new(0.5, 1),
+	Position = UDim2.fromScale(0.5, 0.945),
+	Size = UDim2.fromOffset(316, 38),
+	BackgroundColor3 = RGB(9, 13, 22),
+	BackgroundTransparency = 0.13,
+	BorderSizePixel = 0,
+	TextColor3 = RGB(241, 230, 210),
+	TextSize = 14,
+	Font = Enum.Font.GothamMedium,
+})
+make("Frame", "Accent", hint, { BorderSizePixel = 0, Size = UDim2.new(0, 3, 1, 0), BackgroundColor3 = ember })
+local READY = string.format("[ %s ]    HOLLOW TIDE  II      /      [ %s ]  CANCEL", KEY.Name, CANCEL.Name)
+hint.Text = READY
+local inputs = make("Folder", "HollowTideInput", Storage)
+local main = make("InputContext", "Invoke", inputs, { Priority = 3100, Sink = true, Enabled = true })
+local lock = make("InputContext", "DuringFilm", inputs, { Priority = 3200, Sink = true, Enabled = false })
+
+local function action(where, name, keys)
+	local a = make("InputAction", name, where, { Type = Enum.InputActionType.Bool })
+	for _, key in ipairs(keys) do
+		make("InputBinding", key.Name, a, { KeyCode = key })
+	end
+	return a
+end
+local trigger = action(main, "Invoke", { KEY })
+local cancel = action(main, "Return", { CANCEL })
+action(lock, "Hold", {
+	Enum.KeyCode.W,
+	Enum.KeyCode.A,
+	Enum.KeyCode.S,
+	Enum.KeyCode.D,
+	Enum.KeyCode.Space,
+	Enum.KeyCode.Up,
+	Enum.KeyCode.Down,
+	Enum.KeyCode.Left,
+	Enum.KeyCode.Right,
+	Enum.KeyCode.ButtonA,
+})
+
+local active = nil
+local function restore(run)
+	if run.restored then
+		return
+	end
+	audioCommand("stop")
+	run.restored = true
+	for i = #run.undo, 1, -1 do
+		local ok, err = pcall(run.undo[i])
+		if not ok then
+			warn("[Hollow Tide] Restore:", err)
+		end
+	end
+	table.clear(run.undo)
+end
+local function finish(run, problem)
+	if active ~= run or run.ending then
+		return
+	end
+	run.ending = true
+	if run.bound then
+		Run:UnbindFromRenderStep(STEP)
+	end
+	restore(run)
+	active = nil
+	fade.BackgroundTransparency = 1
+	hint.Visible = true
+	hint.Text = if problem then "Cast stopped   /   See Output   /   G to retry" else READY
+	if problem then
+		warn("[Hollow Tide] ", problem)
+	end
+end
+
+local function start(run, char, hum, root, cam)
+	-- Build offscreen before taking control or starting the clock.
+	local function folder(name)
+		return own(run, make("Folder", name, nil))
+	end
+	local stage = folder("HollowTideStage")
+	local actor = folder("Avatar")
+	local gate = folder("Mirror gate")
+	local dummy = folder("Training target")
+	local sky = buildSky(run, stage)
+	local pool = buildPool(stage, run)
+	local lightGate = buildGate(gate)
+	local reflect = buildReflection(run, gate, lightGate)
+	local ash = buildAsh(gate)
+	local pose, focus, scale = buildActor(run, char, actor)
+	-- Look through the empty space between the eaves and the first blue column.
+	local targetPosition = at(39, 0.02, 52)
+	local strike = buildTarget(dummy, targetPosition)
+	local glow = lamp(stage, at(0, 4, 18), RGB(255, 108, 53), 0, 22)
+
+	-- Static baseplate only. Leave live joints and movement settings untouched.
+	save(run, root, { "Anchored" })
+	save(run, Input, { "MouseIconEnabled" })
+	save(run, lock, { "Enabled" })
+	save(run, cam, { "CameraType", "CFrame", "Focus", "FieldOfView", "FieldOfViewMode" })
+	save(run, Lighting, {
+		"Ambient",
+		"OutdoorAmbient",
+		"Brightness",
+		"ClockTime",
+		"ExposureCompensation",
+		"FogStart",
+		"FogEnd",
+		"FogColor",
+		"EnvironmentDiffuseScale",
+		"EnvironmentSpecularScale",
+	})
+	for _, parent in ipairs({ Lighting, cam }) do
+		for _, v in ipairs(parent:GetChildren()) do
+			if v:IsA("PostEffect") then
+				save(run, v, { "Enabled" })
+				v.Enabled = false
+			elseif v:IsA("Atmosphere") then
+				save(run, v, { "Density", "Haze", "Glare" })
+				v.Glare = 0
+				v.Haze = 0
+				v.Density = 0
+			end
+		end
+	end
+	root.Anchored = true
+	lock.Enabled = true
+	Input.MouseIconEnabled = false
+	cam.CameraType = Enum.CameraType.Scriptable
+	cam.FieldOfViewMode = Enum.FieldOfViewMode.Vertical
+	Lighting.ClockTime = 0
+	Lighting.Brightness = 0.22
+	Lighting.Ambient = RGB(145, 142, 167)
+	Lighting.OutdoorAmbient = RGB(155, 150, 179)
+	Lighting.EnvironmentDiffuseScale = 0
+	Lighting.EnvironmentSpecularScale = 0.12
+	Lighting.ExposureCompensation = 0.37
+	Lighting.FogColor = RGB(6, 11, 23)
+	Lighting.FogEnd = 10000
+	Lighting.FogStart = 5000
+	local bloom = own(run, make("BloomEffect", "Shrine glow", cam, { Intensity = BLOOM, Size = 25, Threshold = 0.82 }))
+	watch(run, hum.Died, function()
+		finish(run)
+	end)
+	watch(run, player.CharacterRemoving, function(c)
+		if c == char then
+			finish(run)
+		end
+	end)
+	watch(run, workspace:GetPropertyChangedSignal("CurrentCamera"), function()
+		if workspace.CurrentCamera ~= cam then
+			finish(run)
+		end
+	end)
+	hint.Visible = false
+	actor.Parent = stage
+	stage.Parent = workspace
+
+	local function lens(eye, aim, fov)
+		cam.CFrame = CFrame.lookAt(eye, aim)
+		cam.Focus = CF(aim)
+		cam.FieldOfView = fov
+	end
+	local function render(t)
+		if t >= CUE.done then
+			finish(run)
+			return
+		end
+		if t >= CUE.out then
+			-- Restore under a black frame, then uncover the original camera.
+			if not run.restored then
+				fade.BackgroundTransparency = 0
+				restore(run)
+			end
+			fade.BackgroundTransparency = ease(CUE.out + 0.06, CUE.done, t)
+			return
+		end
+		if
+			player.Character ~= char
+			or not root:IsDescendantOf(workspace)
+			or hum.Health <= 0
+			or workspace.CurrentCamera ~= cam
+		then
+			finish(run)
+			return
+		end
+		audioCommand("step", t)
+		local aspect = math.clamp(cam.ViewportSize.X / math.max(cam.ViewportSize.Y, 1), 0.45, 3.6)
+		local alpha = 0
+		if t < CUE.water then
+			local u = ease(0, 1.05, t)
+			local target = focus - V(0, 0.21 * scale * (1 - u), 0)
+			local eye = target + V(0.58 * (1 - u) + 0.091, 0.087, 4.95 - 0.59 * u) * scale * math.max(1, 1.06 / aspect)
+			lens(eye, target, 32 - 2 * u)
+			alpha = ease(CUE.close, CUE.blackout, t)
+		elseif t < CUE.wide then
+			if actor.Parent then
+				actor.Parent = nil
+				Lighting.Ambient = RGB(68, 79, 104)
+				Lighting.OutdoorAmbient = RGB(75, 84, 108)
+				Lighting.ExposureCompensation = -0.1
+			end
+			local u = ease(CUE.water, CUE.eclipse, t)
+			local d = math.max(1, 1.05 / aspect)
+			lens(at(0, (10.4 + 4.5 * u) * d, 24 + (24 + 11 * u) * d), at(0, 0, 24), 40)
+			alpha = math.max(1 - ease(CUE.water, CUE.ring - 0.105, t), ease(CUE.eclipse - 0.27, CUE.eclipse + 0.1, t))
+		elseif t < CUE.cut then
+			local pull = ease(CUE.reveal, CUE.cut, t)
+			local d = math.max(122 + 7 * pull, 9 + 59 / (aspect * math.tan(math.rad(22))))
+			lens(at(0, 6.2, d), at(0, 4.6, 0), 44)
+			alpha = 1 - ease(CUE.wide, CUE.wide + 0.32, t)
+		else
+			if not dummy.Parent then
+				dummy.Parent = stage
+			end
+			local u = t - CUE.cut
+			local d = math.max(1, 0.78 / aspect) + 0.105 * ease(1.34, 2.48, u)
+			local aim = targetPosition + V(0, 3.1 - 0.71 * ease(1.42, 2.53, u), 0)
+			lens(targetPosition + V(1.4, 3.25, 12.8) * d, aim, 35)
+			strike(u)
+			alpha = ease(CUE.exit, CUE.out, t)
+		end
+		if t >= CUE.reveal and not gate.Parent then
+			gate.Parent = stage
+			actor.Parent = stage
+		end
+		pose(t)
+		sky(t)
+		pool(t)
+		lightGate(t)
+		reflect(t)
+		ash(t)
+		local hot = ease(CUE.fire, CUE.fire + 0.28, t)
+		glow.Brightness = hot * (2.12 + 0.14 * math.sin(t * 13))
+		bloom.Intensity = BLOOM * (1 + 0.42 * hot * (1 - ease(CUE.fire + 0.28, CUE.fire + 0.75, t)))
+		fade.BackgroundTransparency = 1 - alpha
+	end
+
+	local function step()
+		if active ~= run or run.ending then
+			return
+		end
+		local ok, err = xpcall(function()
+			render((os.clock() - run.started) * SPEED)
+		end, debug.traceback)
+		if not ok then
+			finish(run, err)
+		end
+	end
+	run.started = os.clock()
+	Run:BindToRenderStep(STEP, Enum.RenderPriority.Camera.Value + 1, step)
+	run.bound = true
+	step()
+end
+
+trigger.Pressed:Connect(function()
+	if active or Input:GetFocusedTextBox() then
+		return
+	end
+	local char = player.Character
+	local hum = char and char:FindFirstChildOfClass("Humanoid")
+	local root = char and char:FindFirstChild("HumanoidRootPart")
+	local cam = workspace.CurrentCamera
+	if
+		not char
+		or not root
+		or not hum
+		or not cam
+		or hum.Health <= 0
+		or hum.Sit
+		or hum.FloorMaterial == Enum.Material.Air
+		or hum.MoveDirection.Magnitude > 0.05
+	then
+		hint.Text = "Stand still on the baseplate, then press " .. KEY.Name
+		return
+	end
+	audioCommand("stop")
+	local run = { undo = {} }
+	active = run
+	local ok, err = xpcall(function()
+		start(run, char, hum, root, cam)
+	end, debug.traceback)
+	if not ok then
+		finish(run, err)
+	end
+end)
+cancel.Pressed:Connect(function()
+	if active and not Input:GetFocusedTextBox() then
+		finish(active)
+	end
+end)
+-- A stopped render binding should never strand a player on the stage.
+Run.Heartbeat:Connect(function()
+	local run = active
+	if run and run.started and os.clock() - run.started > CUE.done / SPEED + 2 then
+		finish(run)
+	end
+end)
+script.Destroying:Connect(function()
+	if active then
+		finish(active)
+	end
+	audioCommand("destroy")
+	inputs:Destroy()
+	gui:Destroy()
+end)
+]]></string>
+        </Properties>
+      </Item>
+    </Item>
+  </Item>
+  <Item class="Workspace" referent="4">
+    <Properties>
+      <string name="Name">Workspace</string>
+      <bool name="NeedsPivotMigration">false</bool>
+      <token name="PlayerScriptsUseInputActionSystem">2</token>
+    </Properties>
+    <Item class="Part" referent="5">
+      <Properties>
+        <string name="Name">Baseplate</string>
+        <bool name="Anchored">true</bool>
+        <CoordinateFrame name="CFrame">
+          <X>0</X>
+          <Y>-4</Y>
+          <Z>0</Z>
+          <R00>1</R00>
+          <R01>0</R01>
+          <R02>0</R02>
+          <R10>0</R10>
+          <R11>1</R11>
+          <R12>0</R12>
+          <R20>0</R20>
+          <R21>0</R21>
+          <R22>1</R22>
+        </CoordinateFrame>
+        <Color3uint8 name="Color3uint8">5199713</Color3uint8>
+        <bool name="Locked">true</bool>
+        <token name="Material">816</token>
+        <Vector3 name="size">
+          <X>512</X>
+          <Y>8</Y>
+          <Z>512</Z>
+        </Vector3>
+      </Properties>
+    </Item>
+    <Item class="SpawnLocation" referent="6">
+      <Properties>
+        <string name="Name">SpawnLocation</string>
+        <bool name="Anchored">true</bool>
+        <CoordinateFrame name="CFrame">
+          <X>0</X>
+          <Y>0.2</Y>
+          <Z>0</Z>
+          <R00>1</R00>
+          <R01>0</R01>
+          <R02>0</R02>
+          <R10>0</R10>
+          <R11>1</R11>
+          <R12>0</R12>
+          <R20>0</R20>
+          <R21>0</R21>
+          <R22>1</R22>
+        </CoordinateFrame>
+        <Color3uint8 name="Color3uint8">2502203</Color3uint8>
+        <int name="Duration">0</int>
+        <token name="Material">800</token>
+        <bool name="Neutral">true</bool>
+        <Vector3 name="size">
+          <X>10</X>
+          <Y>0.4</Y>
+          <Z>10</Z>
+        </Vector3>
+      </Properties>
+    </Item>
+  </Item>
+</roblox>
