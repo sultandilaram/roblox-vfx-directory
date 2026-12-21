@@ -24,3 +24,11 @@ Original material owned by Sultan Nadeem is licensed under the MIT License. Thir
 ## Contributing
 
 See `CONTRIBUTING.md` for instructions for contributors and agents.
+
+## Work in progress: VerdantCut R4
+
+[VerdantCut-R4.rbxlx](VFX/VerdantCut/VerdantCut-R4.rbxlx) is a slash prototype, separate from the approved places above. Open the place in Roblox Studio and start a Play test.
+
+Controls: G replay; T quarter speed; 1 first slash; 2 transition; 3 second slash; 4 aftermath; P pause; X reset; R restore camera; right-drag / wheel orbit and zoom.
+
+The artifact report describes offline checks. Studio rendering, performance and audible playback were not tested. The place references sound IDs 9119746751 and 9120704522; check their permissions and terms before reuse or distribution.
