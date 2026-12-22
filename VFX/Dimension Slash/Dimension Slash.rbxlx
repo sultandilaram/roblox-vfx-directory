@@ -1,0 +1,1755 @@
+<roblox version="4">
+  <Item class="Lighting" referent="0">
+    <Properties>
+      <string name="Name">Lighting</string>
+      <float name="Brightness">2</float>
+      <float name="ClockTime">17.5</float>
+      <bool name="GlobalShadows">true</bool>
+      <Color3 name="OutdoorAmbient">
+        <R>0.46</R>
+        <G>0.36</G>
+        <B>0.42</B>
+      </Color3>
+    </Properties>
+  </Item>
+  <Item class="StarterPlayer" referent="1">
+    <Properties>
+      <string name="Name">StarterPlayer</string>
+    </Properties>
+    <Item class="StarterPlayerScripts" referent="2">
+      <Properties>
+        <string name="Name">StarterPlayerScripts</string>
+      </Properties>
+      <Item class="LocalScript" referent="3">
+        <Properties>
+          <string name="Name">DimensionSlash</string>
+          <string name="Source"><![CDATA[-- DIMENSION SLASH   /   Local stage, single client. F5, then G.
+local Players = game:GetService("Players")
+local Run = game:GetService("RunService")
+local SoundService = game:GetService("SoundService")
+local player = Players.LocalPlayer
+local gui = player:WaitForChild("PlayerGui")
+local T = require(script:WaitForChild("Score"))
+local G = require(script:WaitForChild("Geometry"))
+local scene = require(script:WaitForChild("Sanctum"))
+local actor = require(script:WaitForChild("Swordsman"))
+local rift = require(script:WaitForChild("Rift"))
+local lens = require(script:WaitForChild("Lens"))
+local Mix = require(script:WaitForChild("Mix"))
+
+local screen = G.new("ScreenGui", gui, "DimensionSlash")
+screen.ResetOnSpawn = false
+screen.IgnoreGuiInset = true
+screen.DisplayOrder = 20
+local function frame(name, color, x, y, w, h)
+	local f = G.new("Frame", screen, name)
+	f.BackgroundColor3 = Color3.fromHex(color)
+	f.BorderSizePixel = 0
+	f.Position = UDim2.fromScale(x, y)
+	f.Size = UDim2.fromScale(w, h)
+	return f
+end
+local curtain = frame("Iris", "100910", 0, 0, 1, 1)
+curtain.BackgroundTransparency = 1
+local top = frame("Top", "09070c", 0, 0, 1, 0.051)
+local bottom = frame("Bottom", "09070c", 0, 0.949, 1, 0.051)
+local track = frame("Progress", "ff5d52", 0, 0.949, 0, 0.0025)
+local title = G.new("TextButton", screen, "Title")
+title.AutoButtonColor = false
+title.Size = UDim2.fromScale(1, 0.08)
+title.Position = UDim2.fromScale(0, 0.795)
+title.BackgroundTransparency = 1
+title.Font = Enum.Font.GothamBold
+title.Text = "D I M E N S I O N    /    S L A S H"
+title.TextColor3 = Color3.fromHex("ffebd6")
+title.TextStrokeTransparency = 0.62
+title.TextSize = 22
+local prompt = G.new("TextLabel", screen, "Keys")
+prompt.BackgroundTransparency = 1
+prompt.Size = UDim2.fromScale(0.94, 0.039)
+prompt.Position = UDim2.fromScale(0.03, 0.955)
+prompt.Font = Enum.Font.Code
+prompt.TextColor3 = Color3.fromHex("ffdfcf")
+prompt.TextScaled = true
+local clamp = G.new("UITextSizeConstraint", prompt, "Cap")
+clamp.MinTextSize = 8
+clamp.MaxTextSize = 15
+local active
+local fadeBack
+local function cancelFade()
+	if fadeBack then
+		fadeBack:Disconnect()
+		fadeBack = nil
+	end
+end
+local function idle()
+	title.Visible = true
+	top.Visible = false
+	bottom.Visible = true
+	track.Visible = false
+	curtain.BackgroundTransparency = 1
+	prompt.Text = "[G]  PLAY     [T]  QUARTER SPEED     [1-4]  SHOTS     [P]  PAUSE     [X]  RESET"
+end
+local function reset()
+	cancelFade()
+	local a = active
+	active = nil
+	if a then
+		if a.step then
+			a.step:Disconnect()
+		end
+		if a.bus then
+			a.bus:Destroy()
+		end
+		if a.fx then
+			a.fx:Destroy()
+		end
+		if a.root then
+			a.root:Destroy()
+		end
+		if a.camera.Parent then
+			a.camera.CFrame = a.cf
+			a.camera.Focus = a.focus
+			a.camera.FieldOfView = a.fov
+			a.camera.CameraType = a.mode
+		end
+	end
+	if screen.Parent then
+		idle()
+	end
+end
+local function render(a)
+	local q = T.sample(a.t)
+	a.stage(q)
+	local hilt = a.actor(q)
+	a.cut(q)
+	a.lens(q, hilt)
+	a.mix(q.t, a.speed, a.paused)
+	track.Size = UDim2.fromScale(q.t / T.End, 0.0025)
+	local alpha = math.max(1 - T.smooth(q.t, 0, 0.25), T.smooth(q.t, T.End - 0.38, T.End))
+	curtain.BackgroundTransparency = 1 - alpha
+	if a.paused then
+		prompt.Text = string.format("HOLD   /   %.3f s      [P]  RESUME      [1-4]  SHOTS      [X]  RESET", q.t)
+	elseif a.speed < 1 then
+		prompt.Text = "0.25x      [P]  PAUSE      [G]  REPLAY      [X]  RESET"
+	else
+		prompt.Text = ""
+	end
+end
+local function protect(fn)
+	local ok, err = xpcall(fn, debug.traceback)
+	if not ok then
+		reset()
+		warn("[Dimension Slash]", err)
+		prompt.Text = "Preview stopped. Check Output.    [G]  RETRY"
+	end
+end
+local function play(speed, mark)
+	reset()
+	local cam = workspace.CurrentCamera
+	if not cam then
+		return
+	end
+	local a = {
+		camera = cam,
+		cf = cam.CFrame,
+		focus = cam.Focus,
+		fov = cam.FieldOfView,
+		mode = cam.CameraType,
+		t = mark or 0,
+		paused = mark ~= nil,
+		speed = speed,
+	}
+	active = a
+	cam.CameraType = Enum.CameraType.Scriptable
+	a.root = G.new("Folder", workspace, "DimensionSlash_Local")
+	-- Camera post effects must be direct children. Track them independently.
+	a.fx = { items = {} }
+	function a.fx:Destroy()
+		for _, obj in ipairs(self.items) do
+			obj:Destroy()
+		end
+	end
+	a.bus = G.new("Folder", SoundService, "DimensionSlash_Mix")
+	a.mix = Mix.new(a.bus)
+	a.stage = scene(a.root)
+	a.actor = actor(a.root)
+	a.cut = rift(a.root)
+	a.lens = lens(cam, a.fx)
+	top.Visible = true
+	title.Visible = false
+	track.Visible = true
+	render(a)
+	a.step = Run.RenderStepped:Connect(function(dt)
+		if active ~= a then
+			return
+		end
+		if workspace.CurrentCamera ~= cam or not a.root.Parent or not screen.Parent or not a.bus.Parent then
+			reset()
+			return
+		end
+		if a.paused then
+			return
+		end
+		a.t = a.t + math.min(dt, 0.1) * a.speed
+		if a.t >= T.End then
+			reset()
+			-- Return to the saved lens under black, then uncover the original court.
+			curtain.BackgroundTransparency = 0
+			local elapsed = 0
+			fadeBack = Run.RenderStepped:Connect(function(delta)
+				elapsed = elapsed + delta
+				curtain.BackgroundTransparency = T.smooth(elapsed, 0, 0.24)
+				if elapsed >= 0.24 then
+					cancelFade()
+				end
+			end)
+			return
+		end
+		protect(function()
+			render(a)
+		end)
+	end)
+end
+idle()
+Mix.warm()
+title.Activated:Connect(function()
+	protect(function()
+		play(1)
+	end)
+end)
+local context = G.new("InputContext", script, "DimensionSlashKeys")
+context.Priority = 2100
+context.Sink = true
+context.Enabled = true
+local function bind(key, fn)
+	local action = G.new("InputAction", context, key)
+	action.Type = Enum.InputActionType.Bool
+	local binding = G.new("InputBinding", action, key)
+	binding.KeyCode = Enum.KeyCode[key]
+	action.Pressed:Connect(function()
+		if game:GetService("UserInputService"):GetFocusedTextBox() then
+			return
+		end
+		protect(fn)
+	end)
+end
+bind("G", function()
+	play(1)
+end)
+bind("T", function()
+	play(0.25)
+end)
+bind("X", reset)
+bind("P", function()
+	if active then
+		active.paused = not active.paused
+		render(active)
+	end
+end)
+for i, key in ipairs({ "One", "Two", "Three", "Four" }) do
+	bind(key, function()
+		play(1, T.Marks[i])
+	end)
+end
+local despawn = player.CharacterRemoving:Connect(reset)
+local function close()
+	despawn:Disconnect()
+	reset()
+	context:Destroy()
+	screen:Destroy()
+end
+script.Destroying:Connect(close)
+script.AncestryChanged:Connect(function()
+	if not script:IsDescendantOf(game) then
+		close()
+	end
+end)
+]]></string>
+        </Properties>
+        <Item class="ModuleScript" referent="4">
+          <Properties>
+            <string name="Name">Geometry</string>
+            <string name="Source"><![CDATA[local V, C, A = Vector3.new, CFrame.new, CFrame.Angles
+local G = {}
+function G.new(kind, parent, name)
+	local i = Instance.new(kind)
+	i.Name = name
+	i.Parent = parent
+	return i
+end
+function G.part(parent, name, color, material, shape)
+	local p = Instance.new("Part")
+	p.Name = name
+	p.Anchored = true
+	p.CanCollide = false
+	p.CanTouch = false
+	p.CanQuery = false
+	p.CastShadow = false
+	p.Material = material or Enum.Material.SmoothPlastic
+	p.Color = Color3.fromHex(color)
+	p.TopSurface = Enum.SurfaceType.Smooth
+	p.BottomSurface = Enum.SurfaceType.Smooth
+	if shape then
+		p.Shape = shape
+	end
+	p.Parent = parent
+	return p
+end
+function G.box(p, frame, size, opacity)
+	p.Size = size
+	p.CFrame = frame
+	p.Transparency = 1 - math.clamp(opacity or 1, 0, 1)
+	return p
+end
+function G.rod(p, a, b, w, d, opacity, up)
+	local dir = b - a
+	local len = dir.Magnitude
+	if len < 0.001 or w <= 0.001 then
+		p.Transparency = 1
+		return
+	end
+	local ref = up or (math.abs(dir.Y) > len * 0.985 and V(1, 0, 0) or V(0, 1, 0))
+	G.box(p, CFrame.lookAt((a + b) * 0.5, b, ref), V(w, d or w, len + 0.008), opacity)
+end
+-- Camera-facing cubic ink ribbons. No particle clock, so seeking and pauses are exact.
+function G.ribbon(anchor, name, color, light)
+	local a = G.new("Attachment", anchor, name .. " A")
+	local b = G.new("Attachment", anchor, name .. " B")
+	local line = G.new("Beam", anchor, name)
+	line.Attachment0 = a
+	line.Attachment1 = b
+	line.Segments = 24
+	if name == "Smoke" then
+		line.Texture = "rbxasset://textures/particles/smoke_main.dds"
+		line.TextureMode = Enum.TextureMode.Stretch
+		line.TextureLength = 1
+	end
+	line.FaceCamera = true
+	line.LightEmission = light or 0
+	line.LightInfluence = 0
+	line.Color = ColorSequence.new(Color3.fromHex(color))
+	line.Transparency = NumberSequence.new(0)
+	return function(x, y, tx, ty, w, z, opacity)
+		line.Enabled = opacity > 0.005 and w > 0.002
+		if not line.Enabled then
+			return
+		end
+		a.CFrame = CFrame.lookAt(x, x + tx) * A(0, math.pi / 2, 0)
+		b.CFrame = CFrame.lookAt(y, y + ty) * A(0, math.pi / 2, 0)
+		line.Width0 = w
+		line.Width1 = z
+		line.CurveSize0 = tx.Magnitude
+		line.CurveSize1 = ty.Magnitude
+		line.Transparency = NumberSequence.new(1 - math.clamp(opacity, 0, 1))
+	end
+end
+function G.anchor(root, origin)
+	return G.box(G.part(root, "Brush origin", "000000"), C(origin), V(0.1, 0.1, 0.1), 0)
+end
+return G
+]]></string>
+          </Properties>
+        </Item>
+        <Item class="ModuleScript" referent="5">
+          <Properties>
+            <string name="Name">Lens</string>
+            <string name="Source"><![CDATA[local T = require(script.Parent.Score)
+local G = require(script.Parent.Geometry)
+local V, C, A = Vector3.new, CFrame.new, CFrame.Angles
+local sin, cos = math.sin, math.cos
+local function build(camera, fx)
+	local function effect(class, name)
+		local item = G.new(class, camera, name)
+		table.insert(fx.items, item)
+		return item
+	end
+	local grade = effect("ColorCorrectionEffect", "Crimson")
+	local bloom = effect("BloomEffect", "Edge halation")
+	bloom.Size = 19
+	bloom.Threshold = 0.91
+	local dof = effect("DepthOfFieldEffect", "Portrait")
+	dof.NearIntensity = 0
+	dof.InFocusRadius = 6
+	local function aim(eye, target, fov, roll)
+		local ratio = camera.ViewportSize.X / math.max(1, camera.ViewportSize.Y)
+		local widen = math.max(1, 1.58 / math.max(0.66, ratio))
+		camera.FieldOfView = math.min(105, math.deg(2 * math.atan(math.tan(math.rad(fov) / 2) * widen)))
+		camera.CFrame = CFrame.lookAt(T.Origin + eye, T.Origin + target) * A(0, 0, math.rad(roll))
+		camera.Focus = C(T.Origin + target)
+		dof.FocusDistance = (eye - target).Magnitude
+	end
+	return function(q, hilt)
+		local t, s = q.t, T.smooth
+		local r, h = T.Range, T.Height
+		local center = V(h * 0.15, h * 0.40, -r)
+		local hand = hilt.Position - T.Origin
+		dof.FarIntensity = 0
+		if t < T.Establish then
+			local u = s(t, 0, T.Establish + 0.52)
+			aim(V(-9 + 5 * u, 6 - 3.2 * u, 15 - 6 * u), V(0, 5.8 - 1.1 * u, -10), 62 - 5 * u, 0)
+		elseif t < T.Raised + T.Gather * 0.36 then
+			local u = s(t, T.Establish, T.Raised + T.Gather * 0.36)
+			dof.FarIntensity = 0.47
+			aim(
+				V(11.6 + 3.1 * u, 4.3 + 4 * u, -7 + 5.6 * u),
+				V(0, 3.45 + 1.95 * u + 2.12 * sin(math.pi * q.wind), -1.4 + 3.9 * u),
+				46 + 12 * sin(math.pi * q.wind),
+				-5 + 8 * u
+			)
+		elseif t < T.Lock - T.Gather * 0.15 then
+			local u = s(t, T.Raised + T.Gather * 0.36, T.Lock - T.Gather * 0.15)
+			dof.FarIntensity = 0.72
+			dof.InFocusRadius = 2
+			aim(V(1.33 - u * 0.54, 5.14, -5.86 + u * 0.61), V(0, 5.46, 0.04), 29 - u * 4, 4)
+		elseif t < T.Release then
+			dof.InFocusRadius = 6
+			dof.FarIntensity = 0.58
+			local target = hand + hilt.LookVector * 3.35
+			aim(target + V(7.85, 1.72, -3.46), target, 39 - 3 * s(t, T.Lock - 0.32, T.Release), -9)
+		elseif t < T.Launch + 0.055 then
+			local u = q.swing
+			aim(V(16.4, 5.4 - 1.6 * u, 2.8 + 2.7 * u), V(0, 7.9 - 2.2 * u, 1.44 - 3.78 * u), 63 + 3 * u, -7 + 10 * u)
+		elseif t < T.Hit then
+			local u = q.travel
+			local d = q.distance
+			local rise = 1 - (1 - u) ^ 2
+			local target = V(h * 0.14 * rise, h * 0.41 * rise + 3, -d * 0.87)
+			aim(target + V(18 + 0.43 * r * rise, 2 + 8 * u, 21 + 0.37 * r * rise), target, 59 + 3 * u, 3 - 7 * u)
+		else
+			local a = math.max(0, t - T.Break)
+			local u = s(t, T.Break, T.End)
+			local j = T.Shake * (t >= T.Break and math.exp(-5.4 * a) or 0)
+			local eye = V(-11 + 10 * u, 6.5 + 3.5 * u, 22 + 12 * u)
+				+ V(sin(79 * a), sin(114 * a), cos(94 * a)) * j * 0.57
+			aim(eye, center * 0.79 + V(0, -9, 0), 56 + 2 * u, -1.5 + 3 * u + j * 0.61 * sin(71 * a))
+		end
+		grade.Contrast = 0.085 + 0.052 * q.power + 0.44 * q.flash
+		grade.Saturation = -0.09 - 0.82 * q.flash
+		grade.Brightness = 0.02 + 0.35 * q.flash
+		grade.TintColor = Color3.new(1, 0.95 - 0.13 * q.power, 0.92 - 0.085 * q.power)
+		bloom.Intensity = 0.31 + 0.25 * q.power + 0.76 * q.flash
+	end
+end
+return build
+]]></string>
+          </Properties>
+        </Item>
+        <Item class="ModuleScript" referent="6">
+          <Properties>
+            <string name="Name">Mix</string>
+            <string name="Source"><![CDATA[-- Dimension Slash / audio revision 2. All timestamps use the original Score clock.
+local T = require(script.Parent.Score)
+local G = require(script.Parent.Geometry)
+local provider = game:GetService("ContentProvider")
+local Mix = { cues = {}, packagedOnly = false, trace = false }
+
+-- Calibration is based on the installed files. Reserve extra headroom over
+-- measured peaks when combining layers. Online sources are treated as full scale.
+local function localFile(file, peak)
+	return { uri = "rbxasset://sounds/" .. file, peak = peak }
+end
+local wind = localFile("action_falling.ogg", 0.05)
+local wash = localFile("action_swim.mp3", 0.09)
+local blast = localFile("impact_explosion_03.mp3", 1.1)
+local crack = localFile("impact_water.mp3", 1.05)
+local tap = localFile("action_jump_land.mp3", 0.16)
+local function substitute(file, pitch, seek, gain)
+	return { id = file.uri, pitch = pitch, seek = seek, gain = gain, peak = file.peak }
+end
+local function cue(name, id, a, b, level, pitch, attack, tail, seek, bed, first, second)
+	local main = { id = "rbxassetid://" .. id, pitch = pitch, seek = seek, gain = level, peak = 1 }
+	local choices = { first, second }
+	if first.id ~= wind.uri and second.id ~= wind.uri then
+		table.insert(choices, substitute(wind, 1.21, 2.2, 3.2))
+	end
+	if not Mix.packagedOnly then
+		table.insert(choices, 1, main)
+	end
+	table.insert(Mix.cues, {
+		name = name,
+		a = a,
+		b = b,
+		level = level,
+		pitch = pitch,
+		attack = attack,
+		tail = tail,
+		seek = seek,
+		bed = bed,
+		choices = choices,
+	})
+end
+
+cue(
+	"Pressure",
+	9112795583,
+	0.1,
+	T.Release - 0.09,
+	0.23,
+	0.79,
+	2.45,
+	0.46,
+	4.3,
+	true,
+	substitute(wind, 0.54, 0.7, 2.65),
+	substitute(wash, 0.51, 0.24, 1.45)
+)
+cue(
+	"Charge",
+	9119807820,
+	T.Establish,
+	T.Release - 0.08,
+	0.22,
+	0.92,
+	T.Raise + T.Gather - 0.15,
+	0.34,
+	3.2,
+	true,
+	substitute(wind, 1.23, 2.05, 3.15),
+	substitute(wash, 0.86, 0.12, 2.0)
+)
+cue(
+	"Draw",
+	9126229490,
+	T.Raised - 0.38,
+	T.Raised + 0.63,
+	0.15,
+	1.11,
+	0.06,
+	0.65,
+	0,
+	false,
+	substitute(wind, 1.46, 0.45, 3.1),
+	substitute(wash, 1.33, 0.12, 1.4)
+)
+cue(
+	"Steel",
+	9119746751,
+	T.Release + 0.04,
+	T.Launch + 0.44,
+	0.33,
+	1.29,
+	0,
+	0.41,
+	0,
+	false,
+	substitute(tap, 1.45, 0.028, 2.25),
+	substitute(crack, 2.32, 0.03, 0.18)
+)
+cue(
+	"Edge",
+	9113451518,
+	T.Launch - 0.026,
+	T.Launch + 0.21,
+	0.19,
+	1.13,
+	0,
+	0.12,
+	0,
+	false,
+	substitute(crack, 2.5, 0.035, 0.21),
+	substitute(wind, 2.16, 1.35, 4.2)
+)
+cue(
+	"Rush",
+	9126229490,
+	T.Launch - 0.012,
+	T.Hit + 0.05,
+	0.38,
+	1.08,
+	0.022,
+	0.22,
+	0,
+	false,
+	substitute(wind, 1.59, 4.95, 5.8),
+	substitute(wash, 1.45, 0.19, 3.0)
+)
+cue(
+	"Rend",
+	9120705982,
+	T.Hit,
+	T.Hit + 1.39,
+	0.32,
+	1.21,
+	0,
+	1.14,
+	0,
+	false,
+	substitute(crack, 1.32, 0.034, 0.34),
+	substitute(blast, 1.45, 0.04, 0.24)
+)
+cue(
+	"Weight",
+	9125403433,
+	T.Hit + 0.022,
+	T.Hit + 2.74,
+	0.45,
+	0.79,
+	0.008,
+	2.46,
+	0,
+	false,
+	substitute(blast, 0.79, 0.035, 0.42),
+	substitute(crack, 0.59, 0.028, 0.42)
+)
+cue(
+	"Stone",
+	9125869141,
+	T.Break,
+	T.Break + 1.95,
+	0.18,
+	0.91,
+	0.02,
+	1.42,
+	0,
+	false,
+	substitute(tap, 0.68, 0.031, 1.23),
+	substitute(crack, 0.89, 0.082, 0.13)
+)
+cue(
+	"Aftershock",
+	9118748093,
+	T.Break,
+	T.End - 0.29,
+	0.2,
+	0.68,
+	0.56,
+	T.Hold + T.Fade,
+	0.97,
+	true,
+	substitute(blast, 0.31, 1.05, 0.16),
+	substitute(wind, 0.42, 3.4, 3.45)
+)
+cue(
+	"Ash",
+	9112795583,
+	T.Split,
+	T.End - 0.12,
+	0.095,
+	1.03,
+	0.47,
+	T.Fade + 0.55,
+	8.3,
+	true,
+	substitute(wind, 0.72, 1.4, 1.85),
+	substitute(wash, 0.58, 0.36, 1.08)
+)
+
+local function sound(parent, name, id, looped)
+	local s = G.new("Sound", parent, name)
+	s.Volume = 0
+	s.Looped = looped
+	s.SoundId = id
+	return s
+end
+
+-- Bare strings in PreloadAsync request textures. Only submit typed Sound instances.
+-- Keep local loading independent of network latency. Never wait on the cutscene thread.
+function Mix.warm()
+	local seen, localSounds, remoteSounds = {}, {}, {}
+	for _, k in ipairs(Mix.cues) do
+		for _, choice in ipairs(k.choices) do
+			if not seen[choice.id] then
+				seen[choice.id] = true
+				local list = string.sub(choice.id, 1, 11) == "rbxasset://" and localSounds or remoteSounds
+				table.insert(list, sound(nil, "Audio preload", choice.id, false))
+			end
+		end
+	end
+	local function preload(batch)
+		if #batch == 0 then
+			return
+		end
+		task.spawn(function()
+			local ok, err = pcall(function()
+				provider:PreloadAsync(batch)
+			end)
+			for _, s in ipairs(batch) do
+				s:Destroy()
+			end
+			if not ok then
+				warn("[Dimension Slash R2] Preload unavailable", err)
+			end
+		end)
+	end
+	preload(localSounds)
+	preload(remoteSounds)
+end
+
+local function ready(s)
+	return s.IsLoaded and s.TimeLength > 0
+end
+local function stop(v)
+	if v.source then
+		v.source.sound.Volume = 0
+		v.source.sound:Stop()
+		v.source = nil
+	end
+	v.suspended = false
+end
+local function choose(v, age, speed, t)
+	local k = v.cue
+	for _, candidate in ipairs(v.pool) do
+		local s, d = candidate.sound, candidate.spec
+		if not candidate.rejected and ready(s) and d.seek < s.TimeLength then
+			-- Never seek past a short impact when it becomes available one frame late.
+			local offset = d.seek
+			if k.bed then
+				offset = (offset + age * d.pitch) % s.TimeLength
+			end
+			local ok = pcall(function()
+				s.PlaybackSpeed = d.pitch * speed
+				s.TimePosition = offset
+				s:Play()
+			end)
+			if ok then
+				v.source = candidate
+				v.started = t
+				v.suspended = false
+				if Mix.trace then
+					print("[Dimension Slash R2]", k.name, d.id, t)
+				end
+				return
+			end
+			candidate.rejected = true
+		end
+	end
+	if not v.warned and age >= 0.115 then
+		warn("[Dimension Slash R2] No ready sound", k.name)
+		v.warned = true
+	end
+end
+
+function Mix.new(bus)
+	local voices = {}
+	for _, k in ipairs(Mix.cues) do
+		local v = { cue = k, pool = {} }
+		for _, choice in ipairs(k.choices) do
+			table.insert(v.pool, { spec = choice, sound = sound(bus, k.name, choice.id, k.bed) })
+		end
+		table.insert(voices, v)
+	end
+	return function(t, speed, paused)
+		local predicted = 0
+		for _, v in ipairs(voices) do
+			local k = v.cue
+			local age = t - k.a
+			v.gain = 0
+			if t < k.a or t >= k.b then
+				stop(v)
+			elseif paused then
+				if v.source and not v.suspended then
+					local s = v.source.sound
+					v.suspended = s.IsPlaying
+					if v.suspended then
+						s:Pause()
+					end
+				end
+			elseif not v.finished then
+				if v.source then
+					local s = v.source.sound
+					if v.suspended then
+						v.suspended = false
+						s:Resume()
+					end
+					-- At 24 fps allow one frame to start, leaving room for the backup before 115 ms.
+					if not ready(s) or (not s.IsPlaying and t - v.started >= 0.030) then
+						-- A completed one-shot must never fire again. An unloaded clip
+						-- or failed start may hand off to a different ready source.
+						local d = v.source.spec
+						local ended = ready(s)
+							and not k.bed
+							and (t - v.started) * d.pitch >= s.TimeLength - d.seek - 0.025
+						v.source.rejected = true
+						stop(v)
+						if ended then
+							v.finished = true
+						end
+					end
+				end
+				if not v.source and not v.finished then
+					if k.bed or age <= 0.115 then
+						choose(v, age, speed, t)
+					else
+						v.finished = true
+						if not v.warned then
+							warn("[Dimension Slash R2] Missed transient", k.name)
+						end
+					end
+				end
+				if v.source then
+					local env = (k.attack > 0 and T.smooth(age, 0, k.attack) or 1)
+						* (1 - T.smooth(t, k.b - k.tail, k.b))
+					v.gain = v.source.spec.gain * env
+					predicted = predicted + v.gain * v.source.spec.peak
+				end
+			end
+		end
+		local gain = math.min(T.Master, 0.88 / math.max(0.001, predicted))
+		for _, v in ipairs(voices) do
+			if v.source then
+				v.source.sound.Volume = v.gain * gain
+			end
+		end
+	end
+end
+return Mix
+]]></string>
+          </Properties>
+        </Item>
+        <Item class="ModuleScript" referent="7">
+          <Properties>
+            <string name="Name">Rift</string>
+            <string name="Source"><![CDATA[local T = require(script.Parent.Score)
+local G = require(script.Parent.Geometry)
+local V, C, A = Vector3.new, CFrame.new, CFrame.Angles
+local sin, cos, pi = math.sin, math.cos, math.pi
+local neon = Enum.Material.Neon
+local plane = A(0, 0, -math.rad(T.Rake))
+-- Entire traveling silhouette is drawn in the raked cut plane. The only hard
+-- contour is a hairline at the advancing front. Every trail samples Score time.
+local function flight(anchor)
+	local strokes = {}
+	local smoke = "rbxasset://textures/particles/smoke_main.dds"
+	local turn = A(0, pi / 2, 0)
+	local up, back = plane.UpVector, V(0, 0, 1)
+	local function stroke(name, color, textured, opacity, segments, offset)
+		local a = G.new("Attachment", anchor, name .. " head")
+		local b = G.new("Attachment", anchor, name .. " tail")
+		local beam = G.new("Beam", anchor, name)
+		beam.Enabled = false
+		beam.Attachment0, beam.Attachment1 = a, b
+		beam.FaceCamera = true
+		beam.Segments = segments
+		beam.LightInfluence = 0
+		beam.ZOffset = offset or 0
+		beam.Color = ColorSequence.new(Color3.fromHex(color))
+		if textured then
+			beam.Texture = smoke
+			beam.TextureMode = Enum.TextureMode.Stretch
+			beam.TextureLength = 1
+			beam.TextureSpeed = 0
+		end
+		local lastFade
+		table.insert(strokes, beam)
+		return function(x, y, tx, ty, w0, w1, fade)
+			a.CFrame = CFrame.lookAt(x, x + tx, plane.RightVector) * turn
+			b.CFrame = CFrame.lookAt(y, y + ty, plane.RightVector) * turn
+			beam.CurveSize0, beam.CurveSize1 = tx.Magnitude, ty.Magnitude
+			beam.Width0, beam.Width1 = w0, w1
+			if fade ~= lastFade then
+				beam.Transparency = NumberSequence.new(1 - opacity * fade)
+				lastFade = fade
+			end
+			beam.Enabled = true
+		end
+	end
+	local masses, streamers, hooks, eddies = {}, {}, {}, {}
+	for i = 1, 60 do
+		masses[i] = stroke("Soot", i % 7 == 0 and "620516" or "040109", true, 1, 12)
+	end
+	for i = 1, 48 do
+		streamers[i] = stroke("Shear", i % 5 == 0 and "ab0a22" or "09010b", true, 0.96, 14)
+	end
+	for i = 1, 24 do
+		hooks[i] = stroke("Cinder", i % 4 == 0 and "fe2530" or "07020a", true, 1, 18)
+		eddies[i] = stroke("Undertow", i % 5 == 0 and "6e0612" or "050108", true, 0.92, 14)
+	end
+	local halo = stroke("Ember haze", "ff132c", true, 1, 32)
+	local red = stroke("Vermilion", "ff2536", false, 0.88, 32, 0.12)
+	local edge = stroke("Incision", "fff5df", false, 1, 32, 0.24)
+	local active = false
+	return function(q)
+		local t, v = q.t, q.travel
+		local fade = 1 - T.smooth(t, T.Break, T.Break + 0.21)
+		if t < T.Launch or fade <= 0.001 then
+			if active then
+				for _, line in ipairs(strokes) do
+					line.Enabled = false
+				end
+				active = false
+			end
+			return
+		end
+		active = true
+		local h = 6 + (T.Height - 6) * (1 - (1 - v) ^ 2)
+		local span = (1.8 + 15.5 * sin(v * pi * 0.79)) * math.sqrt(fade)
+		-- At the reverse angle the whole wake projects onto the seam. Let the
+		-- original flash burn through the smoke and stop advection on impact.
+		local phase = v
+		local density = fade * (1 - 0.82 * T.smooth(t, T.Hit - 0.033, T.Hit + 0.025))
+		local function front(u)
+			return up * (h * u) + back * (-q.distance + 10 * v * (u - 0.38) ^ 2)
+		end
+		-- Uneven lobes of ink expand behind the edge. The crosswind advects
+		-- fine ripples faster than the broad folds, without a looping texture.
+		local function plume(u)
+			local envelope = math.max(0, sin(pi * u))
+			return span
+				* (0.09 + envelope ^ 0.72)
+				* (1.16 - 0.41 * u)
+				* (1 + 0.18 * sin(22 * u - 6 * phase) + 0.11 * sin(41 * u + 9 * phase))
+		end
+		for i, draw in ipairs(masses) do
+			local layer = (i * 0.618034) % 1
+			local u = (i - 0.5) / #masses
+			local wave = phase * (5 + layer * 5) + i * 2.4
+			local half = (0.14 + 0.095 * (1 - layer)) * math.min(1, 0.32 + 2.9 * math.min(u, 1 - u))
+			local a, b = math.max(0, u - half), math.min(1, u + half)
+			local d = plume(u)
+			local z = d * (0.16 + 0.92 * layer ^ 1.65 + 0.09 * sin(wave))
+			local reach = up * ((b - a) * h * 0.34)
+			local bend = back * (d * (0.12 + 0.44 * layer))
+			local width = d * (0.70 + 0.58 * layer)
+			draw(
+				front(a) + back * (z * 0.72),
+				front(b) + back * (z * 0.88),
+				reach + bend * sin(wave + 1.2),
+				reach - bend * cos(wave),
+				width * (1 + 0.35 * sin(wave)),
+				width * (1 - 0.33 * sin(wave)),
+				density
+			)
+		end
+		-- Long curls turn back into their own wake. Their ends lag differently
+		-- as the cut accelerates. Adjacent heights never respawn or swap places.
+		local function trail(i, draw, fine)
+			local u = 0.025 + 0.95 * ((i * 0.618034) % 1)
+			local wave = phase * (8 + 3 * sin(i)) + i * 4.7
+			local d = plume(u)
+			local reach = math.min(q.distance * 0.88, d * (1.23 + 0.72 * v + 0.45 * sin(i * 8.2) + 0.26 * cos(wave)))
+			local curl = math.min(h * 0.145, d) * (0.23 + 0.6 * u)
+			local start = front(u) + back * d * (fine and 0.30 or 0.02)
+			local tip = start + back * reach + up * curl * (0.58 * sin(wave) + 0.33)
+			local w = fine and d * (0.055 + 0.04 * (i % 3)) or d * (0.41 + 0.38 * (i % 4) / 3)
+			draw(
+				start,
+				tip,
+				back * (reach * 0.34) + up * (curl * sin(wave + 1.6)),
+				back * (reach * (0.22 + 0.18 * cos(wave))) + up * (curl * 1.18 * cos(wave + 1.2)),
+				w,
+				fine and 0 or w * 0.18,
+				density
+			)
+		end
+		for i, draw in ipairs(streamers) do
+			trail(i, draw, false)
+		end
+		for i, draw in ipairs(hooks) do
+			trail(i + 52, draw, true)
+			-- Roll the leeward boundary back into the smoke. Keep the folds in
+			-- the plane even at the foot so they meet the existing ground trace.
+			local u = (i - 0.5) / #hooks
+			local wave = phase * 9 + 3.7 * i
+			local d = plume(u)
+			local pos = front(u) + back * d * (0.39 + 0.28 * sin(wave))
+			local radius = math.min(d * 0.56, h * 0.13)
+			local curl = up * (radius * (i % 2 == 0 and 1 or -1))
+			local drift = back * radius * (1 + 0.42 * cos(wave))
+			eddies[i](
+				pos,
+				pos + curl * 1.38 + drift * 1.22,
+				drift * 0.83 + curl * 0.14,
+				drift * 0.09 + curl * 0.71,
+				radius * 1.35,
+				radius * 0.36,
+				density
+			)
+		end
+		-- Exact cubic representation of the original quadratic trajectory.
+		local ta = (up * h - back * (7.6 * v)) / 3
+		local tb = (up * h + back * (12.4 * v)) / 3
+		local a, b = front(0), front(1)
+		halo(a, b, ta, tb, span * 0.54, span * 0.23, density)
+		red(a, b, ta, tb, 0.8, 0.11, fade)
+		local lip = back * 0.13
+		edge(a - lip, b - lip, ta, tb, 0.34, 0.14, fade)
+	end
+end
+
+local function build(root)
+	local rig = G.new("Folder", root, "The cut")
+	local anchor = G.anchor(rig, T.Origin)
+	local function line(name, color)
+		return G.part(rig, name, color, neon)
+	end
+	local drawFlight = flight(anchor)
+	local wake = {}
+	for i = 1, 14 do
+		wake[i] = G.ribbon(anchor, "Fallout", i % 5 == 0 and "ff7053" or "250718")
+	end
+	local cut = {}
+	for _, col in ipairs({ "17020d", "ff2338", "fff3d9" }) do
+		table.insert(cut, { line("Horizon", col), line("Meridian", col) })
+	end
+	local bits = {}
+	local rng = Random.new(340)
+	local function r(a, b)
+		return rng:NextNumber(a, b)
+	end
+	for j = 1, 64 do
+		local side = j % 2 == 1 and 1 or -1
+		local far = j <= 32
+		local h = far and r(9, T.Height * 0.69) or 0
+		local z = far and -T.Range + 7 or -r(7, T.Range - 3)
+		local p = G.part(rig, "Spall", j % 6 == 0 and "ff8455" or "350f20", j % 6 == 0 and neon or Enum.Material.Slate)
+		local a = r(0.09, far and 0.88 or 0.39)
+		bits[j] = {
+			p = p,
+			pos = plane * V(0, h, z),
+			side = side,
+			speed = V(side * r(3, 14), r(4, 19), r(-4, 7)),
+			at = T.Break + r(0, 0.25),
+			age = r(1.25, 2.72),
+			size = V(0.64 * a, 1.76 * a, a),
+		}
+	end
+	return function(q)
+		local t, s = q.t, T.smooth
+		local after = t - T.Hit
+		local depth = q.distance
+		drawFlight(q)
+		local trace = t >= T.Launch and (1 - s(t, T.Close, T.End - 0.1)) or 0
+		local reveal = s(t, T.Hit - 0.015, T.Hit + 0.07)
+		local scale = 0.56 + 0.44 * q.gap + 1.05 * q.flash
+		local foot = T.Origin + V(0, 0.135, -3)
+		local endPoint = T.Origin + V(0, 0.135, -depth)
+		for i, d in ipairs(cut) do
+			local width = ({ 2.56, 0.98, 0.4 })[i] * scale
+			G.rod(d[1], foot + V(0, i * 0.048, 0), endPoint + V(0, i * 0.048, 0), width, 0.044, trace)
+			-- Pull the line forward of the eclipse for the flash. Recede into the gap as it opens.
+			local front = V(0, 0, (1 - q.gap) * T.Height * 0.117 + i * 0.185)
+			G.rod(
+				d[2],
+				endPoint + front,
+				endPoint + front + plane.UpVector * (T.Height * 1.28),
+				width,
+				0.14,
+				trace * reveal,
+				V(0, 0, 1)
+			)
+		end
+		for i, draw in ipairs(wake) do
+			local y = ((i * 0.619 + after * 0.085) % 1) * T.Height * 0.73
+			local side = i % 2 == 0 and 1 or -1
+			local dir = plane.RightVector * side
+			local a = plane * V(0, y, -T.Range + 10) + V(side * T.Gap / 2, (side + 1) * T.Lift / 2, -side * 2.4) * q.gap
+			local b = a + dir * (4 + 2 * sin(i + after * 3)) + plane.UpVector * (8 + 3 * cos(i))
+			draw(a, b, dir * 7, dir * 5 + plane.UpVector * 1.2, 0.3 + i % 4 * 0.23, 0, q.gap * 0.58 * (1 - q.settle))
+		end
+		for j, k in ipairs(bits) do
+			local age = t - k.at
+			if age >= 0 and age < k.age then
+				local pos = k.pos + k.speed * age - V(0, 14 * age * age, 0)
+				local base = (k.side + 1) * T.Lift / 2 * q.gap + k.size.Y / 2
+				local rot = math.min(age, (k.speed.Y + math.sqrt(k.speed.Y ^ 2 + 56 * k.pos.Y)) / 28)
+				pos = V(pos.X + k.side * q.gap * T.Gap / 2, math.max(base, pos.Y), pos.Z)
+				G.box(
+					k.p,
+					C(T.Origin + pos) * A(rot * 5, j + rot * 3, rot * 2),
+					k.size,
+					1 - s(age, k.age * 0.54, k.age)
+				)
+			else
+				k.p.Transparency = 1
+			end
+		end
+	end
+end
+return build
+]]></string>
+          </Properties>
+        </Item>
+        <Item class="ModuleScript" referent="8">
+          <Properties>
+            <string name="Name">Sanctum</string>
+            <string name="Source"><![CDATA[-- A pair of matched theatre flats. All dimensions below are stage-local.
+local T = require(script.Parent.Score)
+local G = require(script.Parent.Geometry)
+local V, C, A = Vector3.new, CFrame.new, CFrame.Angles
+local sin, pi = math.sin, math.pi
+local neon, stone = Enum.Material.Neon, Enum.Material.Slate
+local tilt = A(0, 0, -math.rad(T.Rake))
+local Z = -T.Range
+local H = T.Height
+local origin = C(T.Origin)
+local function build(parent)
+	local rng = Random.new(4901)
+	local function rand(a, b)
+		return rng:NextNumber(a, b)
+	end
+	local scene = G.new("Folder", parent, "Eclipse court")
+	local backdrop = {}
+	local function block(owner, name, frame, size, color, mat, opacity, shape)
+		local piece = G.box(G.part(owner, name, color, mat, shape), origin * frame, size, opacity)
+		if name == "Sky" or name == "Mist" or name == "Basalt" or name == "Cliff" then
+			table.insert(backdrop, { piece, piece.Color })
+		end
+		return piece
+	end
+	-- A continuous cyclorama catches the side views and the low angle on the sword.
+	for i = 0, 15 do
+		local axis = A(0, 2 * pi * i / 16, 0)
+		block(scene, "Sky", axis * C(0, 100, -306), V(124, 460, 2), "b12e36", neon)
+		block(scene, "Mist", axis * C(0, 4, -301), V(122, 56, 2), "ee725e", neon)
+		for j = -2, 2 do
+			local h = rand(36, 123)
+			block(
+				scene,
+				"Basalt",
+				axis * C(j * 21, h / 2 - 20, -rand(210, 259)) * A(rand(-0.1, 0.1), rand(0, 1), rand(-0.26, 0.26)),
+				V(rand(23, 47), h, rand(17, 44)),
+				"522333",
+				stone
+			)
+		end
+	end
+	block(scene, "Vault", C(0, 292, 0), V(650, 1, 650), "9f2836", neon)
+	block(scene, "Abyss", C(0, -31, 0), V(540, 1, 540), "08020b", neon)
+	block(scene, "Apron", C(0, -4, 77), V(330, 8, 160), "88434a", stone)
+	-- Broken gilded compass on the caster's platform.
+	for i = 1, 64 do
+		local a = i * math.pi / 32
+		local m = A(0, a, 0)
+		if math.cos(a) > -0.52 then
+			block(scene, "Arc", m * C(0, 0.032, 5), V(0.5, 0.04, 0.048), "ff8360", neon)
+			if i % 4 == 0 then
+				block(scene, "Hour", m * C(0, 0.035, 5.36), V(0.12, 0.04, 0.48), "ffc88a", neon)
+			end
+		end
+	end
+	for i = 1, 3 do
+		block(
+			scene,
+			"Cast shadow",
+			C(0, 0.015 * i, 0) * A(0, 0, pi / 2),
+			V(0.024, 1.35 + 0.34 * i, 2.6 + 0.6 * i),
+			"170c19",
+			nil,
+			0.21,
+			Enum.PartType.Cylinder
+		)
+	end
+	local sides = {}
+	local streams = {}
+	local pen = G.anchor(scene, T.Origin)
+	for i = 1, 13 do
+		streams[i] = G.ribbon(pen, "Accretion", i % 4 == 0 and "ce1629" or "600316")
+	end
+	local lips = {}
+	local function addLip(model, frame, size)
+		local p = block(model, "Cut face", frame, size, "ff3c42", neon, 0)
+		table.insert(lips, p)
+	end
+	for side = -1, 1, 2 do
+		local model = G.new("Model", scene, side == -1 and "West half" or "East half")
+		local L = T.Range + 67
+		block(model, "Plate", C(side * 83, -7, -3 - L / 2), V(166, 14, L), "803847", stone)
+		for j = 1, 16 do
+			local z = -3 - (j - 0.5) * L / 16
+			block(
+				model,
+				"Ashlar",
+				C(side * 12, -0.29, z),
+				V(23.98, 0.6, L / 16 - 0.10),
+				j % 2 == 0 and "a35050" or "97464c",
+				Enum.Material.Concrete
+			)
+			for _, x in ipairs({ 8.4, 9.1, 23.5 }) do
+				block(
+					model,
+					"Inlay",
+					C(side * x, 0.03, z),
+					V(x == 9.1 and 0.2 or 0.055, 0.032, L / 16 - 0.18),
+					"e9906d",
+					neon
+				)
+			end
+			block(model, "Keystone", C(side * 8.74, 0.061, z) * A(0, pi / 4, 0), V(0.64, 0.038, 0.64), "ffd099", neon)
+			for _ = 1, 3 do
+				local x = rand(11, 57)
+				local h = rand(0.3, 1.4)
+				block(
+					model,
+					"Talus",
+					C(side * x, 0, z + rand(-4, 4)) * A(rand(0, 1), rand(0, 1), rand(0, 1)),
+					V(h * 1.5, h, 2 * h),
+					"522336",
+					stone
+				)
+			end
+		end
+		addLip(model, C(side * 0.042, -1.75, -3 - L / 2), V(0.108, 3.6, L))
+		for j = 1, 8 do
+			local z = -j * T.Range / 8 - 4
+			local x = side * (34 + rand(0, 6))
+			local h = rand(8, side == 1 and 17 or 27)
+			local base = C(x, 0, z)
+			block(model, "Sentinel", base * C(0, h / 2, 0), V(3.5, h, 3.5), "361628", stone)
+			for _, dy in ipairs({ 0.3, h - 1.4, h }) do
+				block(model, "Cornice", base * C(0, dy, 0), V(4.65, 0.5, 4.65), "281125")
+			end
+			block(model, "Lantern", base * C(0, h - 0.66, 0), V(3.7, 0.75, 3.7), "ff7656", neon)
+			for k = 1, 3 do
+				local height = rand(22, 74)
+				block(
+					model,
+					"Cliff",
+					C(side * rand(113, 142), height / 2 - 7, z + rand(-7, 7))
+						* A(rand(-0.1, 0.1), rand(0, 1), side * rand(-0.3, 0.2)),
+					V(rand(10, 24), height, rand(9, 19)),
+					"512235",
+					stone
+				)
+			end
+		end
+		-- Lintels, engraved annulus and eclipse share an oblique local Y axis.
+		local gate = C(0, 0, Z - 12) * tilt
+		for j = 0, 2 do
+			local x = side * (37 + 7 * j)
+			local h = H * (0.91 - 0.12 * j)
+			block(model, "Buttress", gate * C(x, h / 2 - 15, 0), V(5, h + 30, 9), "321324", stone)
+			block(model, "Fluting", gate * C(x, h / 2 - 12, 4.6), V(0.4, h, 0.3), "d34839", neon)
+		end
+		for j, level in ipairs({ 0.16, 0.74, 0.82 }) do
+			local w = j == 3 and 61 or 53
+			local beam = gate * C(side * w / 2, H * level, 0)
+			block(model, "Lintel", beam, V(w, 4, 8), "3c1928", stone)
+			block(model, "Gold leaf", beam * C(0, 1, 4.1), V(w, 0.23, 0.3), "ff9068", neon)
+			addLip(model, gate * C(side * 0.046, H * level, 0), V(0.13, 4.1, 8.08))
+		end
+		local center = C(0, 0, Z) * tilt * C(0, H * 0.445, 0)
+		local radius = H * 0.293
+		for j = 1, 36 do
+			local angle = pi * (j - 0.5) / 36
+			local basis = center * A(0, 0, -side * angle)
+			block(model, "Halo", basis * C(0, 1.12 * radius, -3), V(radius * 0.099, 0.32, 0.8), "ffad7f", neon)
+			if j % 3 == 2 then
+				block(model, "Index", basis * C(0, 1.19 * radius, -3), V(0.44, 2.45, 0.7), "ffd699", neon)
+			end
+		end
+		-- Each lamina ends exactly on the same plane, even at the poles.
+		for j = -18, 18 do
+			local v = j / 18.5
+			local w = radius * math.sqrt(1 - v * v)
+			local y = radius * v
+			local d = w * 0.67
+			local shade = sin(13 * v + side * 0.44)
+			local layer = center * C(0, y, 0)
+			block(
+				model,
+				"Umbra",
+				layer * C(side * w / 2, 0, 0),
+				V(w, radius / 18.35, d),
+				shade > 0.79 and "31050e" or "0d040d",
+				neon
+			)
+			block(model, "Corona", layer * C(side * w, 0, 0), V(0.85, radius / 18.35, d * 0.91), "b70e21", neon)
+			addLip(model, layer * C(side * 0.04, 0, 0), V(0.13, radius / 18.25, d + 0.12))
+			if j % 4 == 0 then
+				local stripe = layer * C(side * w * 0.49, 0, d / 2 + 0.26) * A(0, 0, 0.13)
+				block(model, "Cinder", stripe, V(w * 0.9, 0.28, 0.22), "770b1c", neon)
+			end
+		end
+		table.insert(sides, { model = model, side = side, home = model:GetPivot() })
+	end
+	local last = -1
+	local lastFlash = 0
+	local white = Color3.fromHex("fff3eb")
+	return function(q)
+		if q.flash ~= lastFlash then
+			for _, item in ipairs(backdrop) do
+				item[1].Color = item[2]:Lerp(white, q.flash)
+			end
+			lastFlash = q.flash
+		end
+		local intensity = 1 - T.smooth(q.t, T.Hit - 0.08, T.Break)
+		for i, draw in ipairs(streams) do
+			local t = q.t
+			local y = ((i * 0.618 - t * 0.051) % 1 - 0.5) * 2
+			local radius = H * 0.293
+			local w = radius * math.sqrt(1 - y * y)
+			local m = C(0, 0, Z) * tilt * C(0, H * 0.445, 0)
+			local a = m * V(-w, y * radius, 0.38 * w + 0.7)
+			local b = m * V(w, y * radius + 2.4, 0.38 * w + 0.7)
+			local k = 2 * math.sin(i + t * 2)
+			draw(
+				a,
+				b,
+				tilt * V(0.55 * w, 5 + k, 6),
+				tilt * V(0.5 * w, 7 - k, -6),
+				w * (i % 4 == 0 and 0.032 or 0.164),
+				0.015,
+				intensity * (1 - y * y) * 0.96
+			)
+		end
+		if last == q.gap then
+			return
+		end
+		last = q.gap
+		for _, half in ipairs(sides) do
+			local side = half.side
+			local offset = V(side * T.Gap / 2, side * T.Lift / 2 + T.Lift / 2, -side * 2.4) * q.gap
+			half.model:PivotTo(half.home + offset)
+		end
+		for _, p in ipairs(lips) do
+			p.Transparency = 1 - q.gap * 0.92
+		end
+	end
+end
+return build
+]]></string>
+          </Properties>
+        </Item>
+        <Item class="ModuleScript" referent="9">
+          <Properties>
+            <string name="Name">Score</string>
+            <string name="Source"><![CDATA[-- Edit durations here. Every camera cut, pose, sound and hold follows this clock.
+local T = {
+	Origin = Vector3.new(0, 2048, 0),
+	Range = 112,
+	Height = 88,
+	Rake = 20,
+	Gap = 12.4,
+	Lift = 6.6,
+	Master = 0.94,
+	Shake = 1,
+	Flash = 1,
+	Establish = 1.65,
+	Raise = 2.15,
+	Gather = 2.35,
+	Breath = 0.58,
+	Stroke = 0.34,
+	Travel = 0.94,
+	Stop = 0.105,
+	Open = 0.86,
+	Hold = 2.55,
+	Fade = 1.58,
+}
+T.Raised = T.Establish + T.Raise
+T.Lock = T.Raised + T.Gather
+T.Release = T.Lock + T.Breath
+T.Launch = T.Release + T.Stroke * 0.68
+T.Hit = T.Launch + T.Travel
+T.Break = T.Hit + T.Stop
+T.Split = T.Break + T.Open
+T.Close = T.Split + T.Hold
+T.End = T.Close + T.Fade
+T.Marks = { T.Lock + T.Breath * 0.45, T.Release + T.Stroke * 0.54, T.Launch + T.Travel * 0.72, T.Split + T.Hold * 0.34 }
+function T.unit(t, a, b)
+	return math.clamp((t - a) / (b - a), 0, 1)
+end
+function T.smooth(t, a, b)
+	local x = T.unit(t, a, b)
+	return x * x * (3 - 2 * x)
+end
+function T.sample(t)
+	local s, u = T.smooth, T.unit
+	local wind = s(t, T.Establish, T.Raised)
+	local swing = s(t, T.Release, T.Release + T.Stroke)
+	local power = s(t, T.Establish + 0.3 * T.Raise, T.Lock) * (1 - s(t, T.Launch, T.Launch + 0.28))
+	local travel = u(t, T.Launch, T.Hit)
+	local distance = 4 + (T.Range - 4) * (0.24 * travel + 0.76 * travel * travel)
+	local gap = (1 - (1 - u(t, T.Break, T.Split)) ^ 3) * (1 - s(t, T.Close, T.End - 0.15))
+	return {
+		t = t,
+		wind = wind,
+		swing = swing,
+		power = power,
+		travel = travel,
+		distance = distance,
+		gap = gap,
+		flash = (t >= T.Hit and 1 - s(t, T.Hit + 0.035, T.Break + 0.07) or 0) * T.Flash,
+		settle = s(t, T.Split + 0.15, T.Close),
+		fade = s(t, T.Close, T.End),
+	}
+end
+return T
+]]></string>
+          </Properties>
+        </Item>
+        <Item class="ModuleScript" referent="10">
+          <Properties>
+            <string name="Name">Swordsman</string>
+            <string name="Source"><![CDATA[-- Articulated display puppet. Both wrists and the blade sample the same hilt.
+local T = require(script.Parent.Score)
+local G = require(script.Parent.Geometry)
+local V, C, A = Vector3.new, CFrame.new, CFrame.Angles
+local pi, sin, cos = math.pi, math.sin, math.cos
+local neon = Enum.Material.Neon
+local skin, cloth, hair, gold = "e4a077", "1b1321", "100e18", "f2b45e"
+local function build(root)
+	local body = G.new("Folder", root, "Yami")
+	local function part(name, col, mat, shape)
+		return G.part(body, name, col, mat, shape)
+	end
+	local fixed = {}
+	local function detail(group, name, col, size, at, mat, shape)
+		table.insert(fixed, { group, part(name, col, mat, shape), at, size })
+	end
+	detail("chest", "Vest", "ebd6c5", V(1.74, 1.85, 0.92), C())
+	detail("chest", "Collarbone", skin, V(1.18, 0.47, 0.98), C(0, 0.8, 0))
+	detail("chest", "Neck", skin, V(0.62, 0.7, 0.59), C(0, 1.1, 0))
+	detail("chest", "Black mantle", cloth, V(1.13, 0.91, 1.24), C(-0.65, 0.77, 0) * A(0, 0, 0.16))
+	detail("chest", "Sash", cloth, V(2.05, 0.32, 1.02), C(0, 0.13, 0) * A(0, 0, -0.5))
+	detail("chest", "Mantle binding", gold, V(1.96, 0.055, 1.05), C(0, 0.26, 0) * A(0, 0, -0.5))
+	detail("chest", "Clasp", gold, V(0.36, 0.36, 0.13), C(-0.35, 0.53, -0.65) * A(0, 0, pi / 4))
+	detail("waist", "Pleats", "312536", V(1.65, 0.59, 0.92), C())
+	detail("waist", "Obi", "702232", V(1.79, 0.32, 1.03), C(0, 0.17, 0))
+	detail("waist", "Buckle", gold, V(0.43, 0.26, 0.12), C(0, 0.18, -0.54))
+	detail("waist", "Scabbard", hair, V(0.18, 0.22, 4.1), C(-1, 0.08, 1.25) * A(0.31, -0.13, 0))
+	detail("head", "Face", skin, V(1.08, 1.04, 0.97), C())
+	detail("head", "Jaw", "b7755a", V(0.94, 0.26, 0.87), C(0, -0.43, 0))
+	detail("head", "Mouth", "50212a", V(0.32, 0.035, 0.04), C(0, -0.295, -0.491) * A(0, 0, 0.07))
+	detail("head", "Crown", hair, V(1.25, 0.58, 1.13), C(0, 0.49, 0.06))
+	detail("head", "Nape", hair, V(1.23, 0.89, 0.46), C(0, 0.11, 0.38))
+	for i = -3, 3 do
+		detail(
+			"head",
+			"Lock",
+			hair,
+			V(0.235, 0.64 + 0.18 * cos(i * 3), 0.58),
+			C(i * 0.188, 0.65 - 0.045 * math.abs(i), 0.03) * A(0.46, i * 0.1, -i * 0.21)
+		)
+	end
+	for side = -1, 1, 2 do
+		detail("head", "Temple", hair, V(0.24, 0.66, 0.36), C(side * 0.5, 0.24, -0.36) * A(-0.18, 0, -side * 0.37))
+		detail("head", "Brow", hair, V(0.41, 0.092, 0.055), C(0.25 * side, 0.113, -0.50) * A(0, 0, 0.23 * side))
+		detail(
+			"head",
+			"Focus",
+			"ffe8cf",
+			V(0.29, 0.081, 0.04),
+			C(0.244 * side, 0.018, -0.5) * A(0, 0, 0.16 * side),
+			neon
+		)
+		detail("head", "Pupil", hair, V(0.075, 0.088, 0.041), C(0.22 * side, 0.017, -0.513))
+		detail("head", "Ear", skin, V(0.18, 0.35, 0.25), C(0.564 * side, -0.09, 0))
+	end
+	for i = 1, 8 do
+		detail(
+			"head",
+			"Stubble",
+			"583039",
+			V(0.021, 0.085, 0.04),
+			C(i * 0.089 - 0.40, -0.389 - 0.032 * sin(i), -0.443) * A(0, 0, 0.29)
+		)
+	end
+	detail("sword", "Tsuka", "2d1724", V(0.18, 0.2, 1.65), C())
+	for i = -4, 4 do
+		detail("sword", "Ito", gold, V(0.198, 0.214, 0.052), C(0, 0, 0.17 * i) * A(0.32, 0, 0))
+	end
+	detail("sword", "Guard", hair, V(0.108, 0.82, 0.82), C(0, 0, -0.8) * A(0, pi / 2, 0), nil, Enum.PartType.Cylinder)
+	detail("sword", "Habaki", gold, V(0.2, 0.32, 0.27), C(0, 0, -0.966))
+	local limbs = {}
+	for side = -1, 1, 2 do
+		limbs[side] = {
+			part("Thigh", "34263b"),
+			part("Shin", "211625"),
+			part("Boot", hair),
+			part("Shoulder", skin),
+			part("Forearm", skin),
+			part("Wrap", cloth),
+			part("Grip", skin),
+			part("Thumb", "cc8866"),
+			part("Coattail", cloth),
+			part("Trim", gold),
+		}
+	end
+	local anchor = G.anchor(body, T.Origin)
+	local steel, smoke = {}, {}
+	for i = 1, 12 do
+		steel[i] = {
+			part("Steel", "231523"),
+			part("Hamon", "fff6dc", neon),
+			part("Cloak", "08040b", neon),
+			part("Blood light", "e52239", neon),
+		}
+	end
+	for i = 1, 24 do
+		smoke[i] = G.ribbon(anchor, i % 3 == 0 and "Smoke" or "Wick", i % 5 == 0 and "9d0e22" or "09020b")
+	end
+	local lamp = G.new("PointLight", steel[2][2], "Reflected edge")
+	lamp.Color = Color3.fromHex("ff6752")
+	lamp.Range = 10
+	local shadow = part("Footing", "190d1a", nil, Enum.PartType.Cylinder)
+	local embers = {}
+	for i = 1, 26 do
+		embers[i] = part("Filings", i % 4 == 0 and "ff805e" or "24030d", neon)
+	end
+	local function elbow(a, b, pole, length)
+		local axis = (b - a).Unit
+		local normal = (pole - axis * axis:Dot(pole)).Unit
+		return (a + b) / 2 + normal * math.sqrt(math.max(0.012, length * length - (b - a).Magnitude ^ 2 / 4))
+	end
+	return function(q)
+		local t, w, f, p = q.t, q.wind, q.swing, q.power
+		local s = T.smooth
+		local load = s(t, T.Establish * 0.78, T.Establish + 0.25)
+		local brace = sin(load * pi)
+		local inhale = sin(t * 3) * 0.035 * (1 - s(t, T.Raised, T.Lock))
+		local waist = C(
+			T.Origin
+				+ V(
+					0.1 * w - 0.27 * f,
+					2.52 + inhale - 0.18 * brace + 0.13 * w - 0.36 * f + 0.18 * q.settle,
+					0.26 * w - 0.87 * f
+				)
+		) * A(0, -0.26 + 0.43 * w - 0.63 * f, 0)
+		local chest = waist
+			* A(0.15 * w - 0.52 * f + 0.14 * q.settle, 0.18 * w - 0.2 * f, -0.09 * w + 0.15 * f)
+			* C(0, 1.14, 0)
+		local head = chest
+			* C(0, 1.64, -0.04)
+			* A(-0.22 * w + 0.29 * f - 0.1 * brace, 0.27 - 0.61 * w + 0.79 * f, 0.06 * w)
+		local tilt = A(0, 0, -math.rad(T.Rake))
+		local angle = math.rad(13 + 145 * w + 5 * p * (1 - f) - 180 * f + 4 * q.settle)
+		local center = T.Origin
+			+ V(
+				0.21 + 0.36 * w - 0.82 * f,
+				3.47 - 0.18 * brace + 3.21 * w - 3.77 * f + 0.09 * q.settle,
+				-1.65 + 1.4 * w - 2.02 * f - 1.36 * sin(pi * w) - 1.13 * sin(pi * f)
+			)
+		local hilt = C(center) * tilt * A(angle, 0, 0)
+		local poses = { chest = chest, head = head, waist = waist, sword = hilt }
+		for _, d in ipairs(fixed) do
+			G.box(d[2], poses[d[1]] * d[3], d[4])
+		end
+		G.box(shadow, C(T.Origin + V(0, 0.082, -0.24 * f)) * A(0, 0, pi / 2), V(0.02, 1.94, 3.35), 0.38)
+		for side = -1, 1, 2 do
+			local L = limbs[side]
+			local hip = waist * V(side * 0.48, -0.04, 0)
+			local foot = T.Origin + V(side * 0.98, 0.35, side * 0.74)
+			local knee = elbow(hip, foot, V(side * 0.68, 0, -1), 1.36)
+			G.rod(L[1], hip, knee, 0.84, 0.86)
+			G.rod(L[2], knee, foot, 0.65, 0.62)
+			G.box(L[3], C(foot + V(0, -0.08, -0.17)) * A(0, -side * 0.34, 0), V(0.73, 0.52, 1.19))
+			local shoulder = chest * V(side * 0.96, 0.67, 0)
+			local hand = hilt * V(0, 0, -side * 0.34)
+			local joint = elbow(shoulder, hand, V(0.9 * side, -0.86 + 1.61 * w - 1.42 * f, -0.72), 1.32)
+			G.rod(L[4], shoulder, joint, 0.67, 0.66)
+			G.rod(L[5], joint, hand, 0.56, 0.55)
+			G.rod(L[6], joint:Lerp(hand, 0.57), joint:Lerp(hand, 0.85), 0.59, 0.58)
+			G.box(L[7], hilt * C(0, 0, -side * 0.34), V(0.54, 0.5, 0.48))
+			G.box(L[8], hilt * C(side * 0.20, -0.17, -side * 0.34 - 0.066), V(0.23, 0.21, 0.4))
+			local neck = chest * V(-0.58 + 0.4 * side, 0.71, 0.51)
+			local tail = waist
+				* V(
+					-0.86 + side * 0.56 + 0.24 * sin(t * 4),
+					-0.93 + 0.38 * p + 0.58 * sin(pi * f),
+					1.08 + 1.27 * p + 1.56 * f - 0.88 * q.settle + 0.13 * sin(5 * t)
+				)
+			G.rod(L[9], neck, tail, 1.06, 0.15)
+			G.rod(L[10], neck + V(side * 0.44, 0, 0), tail + V(side * 0.44, 0, 0), 0.047, 0.18)
+		end
+		local function point(u, v, x)
+			return hilt * V(x or 0, 0.47 * u * u + v, -1.06 - (4.9 + 4.6 * p) * u)
+		end
+		lamp.Brightness = 0.6 + 2.8 * p
+		-- Convergence, followed by stillness during the last held breath.
+		local flow = p * (1 - s(t, T.Lock, T.Release))
+		for i, fleck in ipairs(embers) do
+			if flow > 0.001 then
+				local u = (i * 0.38197 + t * (0.56 + i % 3 * 0.12)) % 1
+				local theta = i * 2.4 + u * 1.45
+				local radius = (1 - u) ^ 2 * 4.6
+				local a = point((i * 0.732) % 0.94, 0.48 + radius * sin(theta), radius * cos(theta))
+				local dir = hilt.UpVector * sin(theta) + hilt.RightVector * cos(theta)
+				G.rod(fleck, a, a + dir * (0.11 + radius * 0.1), 0.042, 0.036, sin(pi * u) * flow)
+			else
+				fleck.Transparency = 1
+			end
+		end
+		for i, d in ipairs(steel) do
+			local u, v = (i - 1) / 12, i / 12
+			local thickness = 0.18 + 0.73 * p * (0.22 + sin(pi * (u + v) / 2))
+			local up = hilt.UpVector
+			G.rod(d[1], point(u, 0), point(v, 0), 0.115, 0.22, 1, up)
+			G.rod(d[2], point(u, -0.13), point(v, -0.13), 0.157, 0.052 + 0.047 * p, 1, up)
+			G.rod(d[3], point(u, thickness / 2), point(v, thickness / 2), 0.23, thickness, p, up)
+			G.rod(d[4], point(u, -0.043), point(v, -0.043), 0.17, 0.079, p, up)
+		end
+		for i, draw in ipairs(smoke) do
+			local u = (i * 0.38197 + t * 0.31) % 1
+			local h = 0.33 + u * 1.1 + 0.16 * sin(11 * t + i)
+			local a = point(u, h * 0.31, 0.08 * cos(i)) - T.Origin
+			local b = point(u + 0.12 + 0.2 * p, h * (0.64 + 0.82 * p), 0.35 * sin(t * 5 + i)) - T.Origin
+			draw(
+				a,
+				b,
+				hilt.UpVector * h + hilt.LookVector * 0.31,
+				hilt.LookVector * 1.3 - hilt.UpVector * 0.55,
+				(i % 3 == 0 and 2.35 or (i % 5 == 0 and 0.115 or 0.65)) * p,
+				0,
+				math.sin(pi * u) * p
+			)
+		end
+		return hilt
+	end
+end
+return build
+]]></string>
+          </Properties>
+        </Item>
+      </Item>
+    </Item>
+  </Item>
+  <Item class="Workspace" referent="11">
+    <Properties>
+      <string name="Name">Workspace</string>
+      <bool name="NeedsPivotMigration">false</bool>
+      <token name="PlayerScriptsUseInputActionSystem">2</token>
+      <bool name="StreamingEnabled">false</bool>
+    </Properties>
+    <Item class="Part" referent="12">
+      <Properties>
+        <string name="Name">Court</string>
+        <bool name="Anchored">true</bool>
+        <CoordinateFrame name="CFrame">
+          <X>0</X>
+          <Y>-2</Y>
+          <Z>0</Z>
+          <R00>1</R00>
+          <R01>0</R01>
+          <R02>0</R02>
+          <R10>0</R10>
+          <R11>1</R11>
+          <R12>0</R12>
+          <R20>0</R20>
+          <R21>0</R21>
+          <R22>1</R22>
+        </CoordinateFrame>
+        <Color3uint8 name="Color3uint8">3155504</Color3uint8>
+        <token name="Material">800</token>
+        <Vector3 name="size">
+          <X>128</X>
+          <Y>4</Y>
+          <Z>128</Z>
+        </Vector3>
+      </Properties>
+    </Item>
+    <Item class="Part" referent="13">
+      <Properties>
+        <string name="Name">East</string>
+        <bool name="Anchored">true</bool>
+        <CoordinateFrame name="CFrame">
+          <X>14</X>
+          <Y>16</Y>
+          <Z>-27</Z>
+          <R00>1</R00>
+          <R01>0</R01>
+          <R02>0</R02>
+          <R10>0</R10>
+          <R11>1</R11>
+          <R12>0</R12>
+          <R20>0</R20>
+          <R21>0</R21>
+          <R22>1</R22>
+        </CoordinateFrame>
+        <Color3uint8 name="Color3uint8">2497057</Color3uint8>
+        <token name="Material">800</token>
+        <Vector3 name="size">
+          <X>4</X>
+          <Y>32</Y>
+          <Z>5</Z>
+        </Vector3>
+      </Properties>
+    </Item>
+    <Item class="Part" referent="14">
+      <Properties>
+        <string name="Name">Filament</string>
+        <bool name="Anchored">true</bool>
+        <CoordinateFrame name="CFrame">
+          <X>0</X>
+          <Y>28</Y>
+          <Z>-27</Z>
+          <R00>1</R00>
+          <R01>0</R01>
+          <R02>0</R02>
+          <R10>0</R10>
+          <R11>1</R11>
+          <R12>0</R12>
+          <R20>0</R20>
+          <R21>0</R21>
+          <R22>1</R22>
+        </CoordinateFrame>
+        <Color3uint8 name="Color3uint8">16726820</Color3uint8>
+        <token name="Material">288</token>
+        <Vector3 name="size">
+          <X>43</X>
+          <Y>0.12</Y>
+          <Z>6.1</Z>
+        </Vector3>
+      </Properties>
+    </Item>
+    <Item class="Part" referent="15">
+      <Properties>
+        <string name="Name">Lintel</string>
+        <bool name="Anchored">true</bool>
+        <CoordinateFrame name="CFrame">
+          <X>0</X>
+          <Y>29</Y>
+          <Z>-27</Z>
+          <R00>1</R00>
+          <R01>0</R01>
+          <R02>0</R02>
+          <R10>0</R10>
+          <R11>1</R11>
+          <R12>0</R12>
+          <R20>0</R20>
+          <R21>0</R21>
+          <R22>1</R22>
+        </CoordinateFrame>
+        <Color3uint8 name="Color3uint8">5379098</Color3uint8>
+        <token name="Material">800</token>
+        <Vector3 name="size">
+          <X>44</X>
+          <Y>2</Y>
+          <Z>6</Z>
+        </Vector3>
+      </Properties>
+    </Item>
+    <Item class="SpawnLocation" referent="16">
+      <Properties>
+        <string name="Name">SpawnLocation</string>
+        <bool name="Anchored">true</bool>
+        <Color3uint8 name="Color3uint8">6370107</Color3uint8>
+        <int name="Duration">0</int>
+        <token name="Material">1088</token>
+        <bool name="Neutral">true</bool>
+        <Vector3 name="size">
+          <X>12</X>
+          <Y>0.2</Y>
+          <Z>12</Z>
+        </Vector3>
+      </Properties>
+    </Item>
+    <Item class="Part" referent="17">
+      <Properties>
+        <string name="Name">West</string>
+        <bool name="Anchored">true</bool>
+        <CoordinateFrame name="CFrame">
+          <X>-14</X>
+          <Y>16</Y>
+          <Z>-27</Z>
+          <R00>1</R00>
+          <R01>0</R01>
+          <R02>0</R02>
+          <R10>0</R10>
+          <R11>1</R11>
+          <R12>0</R12>
+          <R20>0</R20>
+          <R21>0</R21>
+          <R22>1</R22>
+        </CoordinateFrame>
+        <Color3uint8 name="Color3uint8">2497057</Color3uint8>
+        <token name="Material">800</token>
+        <Vector3 name="size">
+          <X>4</X>
+          <Y>32</Y>
+          <Z>5</Z>
+        </Vector3>
+      </Properties>
+    </Item>
+  </Item>
+</roblox>

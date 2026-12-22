@@ -142,3 +142,11 @@ Builder reported offline checks passing for 1,651 sampled poses, continuous 360-
 Studio R4 trial: F5 showed the scene after a short loading period without a visible Not Responding notice. G and T showed an opening hop, turning character and continuously overlapping green streaks with smoke and debris, without R3's long idle. The full 360-degree turn is the builder's offline measurement, not independently measured in Studio. 1-4 held different first, transition, second and wake frames; P resumed and X returned idle. All four SoundService cues loaded with nonzero duration and showed Playing with advancing TimePosition during slow replay; X stopped and rewound the selected contact cue. This verifies engine playback state, not the audible mix; the user heard R1 but has not confirmed R4. A right-drag attempt did not clearly change the view and disrupted pointer automation; camera orbit/reset could not be verified.
 
 Post R4 at 19:24 UTC: 58% weekly remaining versus 60% before R4 and 70% before the original build; 0 credits and automatic reload off. These rounded figures are shared across account activity, not exact R4 attribution; history through Dec 21, 5 PM may lag.
+
+## Dimension Slash - approved smoke revision (Dec 22, 2026)
+
+Added [Dimension Slash.rbxlx](VFX/Dimension%20Slash/Dimension%20Slash.rbxlx), a copy of the approved Smoke R3 place. The traveling solid arc was replaced by a forward slash of dark smoke. The builder reported that the orb, camera, timing and audio were unchanged from Audio R2. Reference: "Yami Final Attack On Vetto" by Anime Moment, watched at 720p.
+
+Studio: G showed the wind-up, blade, smoke slash, impact, split and rejoin. Shot 3 held smoke at 7.638 s; X reset to idle. Console: 0 errors, one asset-type warning traced by the builder to Rojo and three Ropilot retries. Controls: G play, T quarter speed, 1-4 shots, P pause, X reset.
+
+User heard R2 audio; R3 mix was not independently heard. Performance and third-party asset provenance and rights remain unverified.
