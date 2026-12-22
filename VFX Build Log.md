@@ -150,3 +150,13 @@ Added [Dimension Slash.rbxlx](VFX/Dimension%20Slash/Dimension%20Slash.rbxlx), a 
 Studio: G showed the wind-up, blade, smoke slash, impact, split and rejoin. Shot 3 held smoke at 7.638 s; X reset to idle. Console: 0 errors, one asset-type warning traced by the builder to Rojo and three Ropilot retries. Controls: G play, T quarter speed, 1-4 shots, P pause, X reset.
 
 User heard R2 audio; R3 mix was not independently heard. Performance and third-party asset provenance and rights remain unverified.
+
+## Unlimited Void - accepted R6 (Dec 22, 2026)
+
+Added [UnlimitedVoid.rbxlx](VFX/UnlimitedVoid/UnlimitedVoid.rbxlx), a byte-identical copy of the accepted R6 place. The cut uses the local player's avatar and a default enemy; the reference was "GOJO USES HIS DOMAIN EXPANSION | Jujutsu Kaisen - 4K" by rbnmn.
+
+Studio: Signed-in R15 loaded with 8 accessories, 5 wrapped. V, C, 4-7, T quarter speed, G replay and X reset were exercised; G and T returned to intact idle. The console showed 0 errors and 7 warnings, including a ContentId mismatch, Ropilot retries and two sounds unavailable or late during jumped playback. No new Void sound warnings were seen after the full G replay.
+
+The user accepted R6 despite the grip still not looking right. Depth and sleeve fit remain uncertain; R6 audio balance, other avatars and performance remain unverified.
+
+Timing: initial submission to acceptance was about 1h 33m 11s wall, including tests and waits. Submission-to-handoff walls totaled about 1h 19m 22s, including streaming and waits; this is not pure model compute. R6 wall was about 15m 37s; the app reported 15m 22s worked.
